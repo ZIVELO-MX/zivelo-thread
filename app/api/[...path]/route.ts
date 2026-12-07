@@ -1,0 +1,249 @@
+import { MongoServerError, ObjectId } from "mongodb"
+import { z } from "zod"
+import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, type Message } from "@/lib/model"
+import { digest, hashPassword, human, newToken, sessionCookie, signingSecret, validPassword } from "@/lib/auth"
+import { store, type StoredMessage } from "@/lib/store"
+
+export const runtime = "nodejs"
+type Context = { params: Promise<{ path: string[] }> }
+class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+const requireValue = <T,>(value: T | null | undefined, status: number, message: string): T => {
+  if (value == null) throw new HttpError(status, message)
+  return value
+}
+const json = (value: unknown, status = 200, headers?: HeadersInit) => {
+  const response = Response.json(value, { status, headers })
+  response.headers.set("Cache-Control", "no-store")
+  return response
+}
+
+async function input<T>(request: Request, schema: z.ZodType<T>) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") throw new HttpError(415, "Usa application/json")
+  const reader = request.body?.getReader()
+  if (!reader) throw new HttpError(400, "Falta el cuerpo JSON")
+  const decoder = new TextDecoder()
+  let size = 0
+  let body = ""
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > 200000) {
+      await reader.cancel()
+      throw new HttpError(413, "El cuerpo supera 200 KB")
+    }
+    body += decoder.decode(value, { stream: true })
+  }
+  let data: unknown
+  try { data = JSON.parse(body + decoder.decode()) }
+  catch { throw new HttpError(400, "JSON inválido") }
+  return schema.parse(data)
+}
+
+function objectId(value: string) { return new ObjectId(id.parse(value)) }
+function publicMessage(entry: StoredMessage): Message {
+  const { _id, project: _project, thread: _thread, agentId: _agentId, requestKey: _requestKey, ...message } = entry
+  return { ...message, _id: _id.toHexString() }
+}
+
+async function route(request: Request, context: Context) {
+  const path = (await context.params).path
+  const [resource, key, section, item] = path
+  const method = request.method
+  if (resource === "ready" && path.length === 1 && method === "GET") {
+    signingSecret()
+    await (await store()).ping()
+    return json({ status: "ready" })
+  }
+  const browser = human(request)
+  const authorization = request.headers.get("authorization")
+  const credential = authorization?.match(/^Bearer (zt_[a-zA-Z0-9_-]{43})$/i)?.[1]
+  if (authorization && !credential) throw new HttpError(401, "Token inválido")
+  if (!authorization && method !== "GET") {
+    const origin = request.headers.get("origin")
+    const expected = process.env.APP_ORIGIN || new URL(request.url).origin
+    if (origin && origin !== expected) throw new HttpError(403, "Origen inválido")
+  }
+
+  if (!browser && !authorization && resource !== "session") throw new HttpError(401, "Inicia sesión o presenta un token")
+  const db = await store()
+  const account = browser ? await db.accounts.findOne(browser) : null
+
+  if (resource === "session") {
+    if (authorization) throw new HttpError(403, "La sesión humana no admite tokens de agente")
+    if (key === "profiles" && path.length === 2 && method === "GET") {
+      if (process.env.SHOW_LOGIN_PROFILES === "0") return json([])
+      return json(await db.accounts.find({}, { projection: { _id: 0, owner: 1, name: 1, email: 1 } }).sort({ name: 1 }).toArray())
+    }
+    if (path.length === 1) {
+      if (method === "POST") {
+        const { email, password } = await input(request, passwordLoginInput)
+        const signedIn = await db.accounts.findOne({ email })
+        if (!signedIn || !await validPassword(password, signedIn.passwordHash)) throw new HttpError(401, "Credenciales inválidas")
+        return json({ owner: signedIn.owner, needsPassword: signedIn.needsPassword }, 200, { "Set-Cookie": sessionCookie(signedIn) })
+      }
+      if (method === "DELETE") return json({}, 200, { "Set-Cookie": sessionCookie(null) })
+      if (method === "GET") return json({ owner: account?.owner ?? null, needsPassword: account?.needsPassword ?? false })
+      if (method === "PATCH") {
+        const signedIn = requireValue(account, 401, "Inicia sesión para actualizar tu contraseña")
+        const { currentPassword, newPassword } = await input(request, passwordChangeInput)
+        if (!signedIn.needsPassword && (!currentPassword || !await validPassword(currentPassword, signedIn.passwordHash))) {
+          throw new HttpError(401, "La contraseña actual no coincide")
+        }
+        if (await validPassword(newPassword, signedIn.passwordHash)) throw new HttpError(400, "Elige una contraseña distinta")
+        const updated = await db.accounts.findOneAndUpdate(
+          { owner: signedIn.owner, sessionVersion: signedIn.sessionVersion },
+          { $set: { passwordHash: await hashPassword(newPassword), needsPassword: false }, $inc: { sessionVersion: 1 } },
+          { returnDocument: "after" },
+        )
+        const session = requireValue(updated, 409, "La contraseña cambió. Inicia sesión nuevamente")
+        return json({ owner: session.owner, needsPassword: false }, 200, { "Set-Cookie": sessionCookie(session) })
+      }
+    }
+    throw new HttpError(404, "Ruta no encontrada")
+  }
+
+  if (!credential) {
+    if (!account) throw new HttpError(401, "Inicia sesión")
+    if (account.needsPassword) throw new HttpError(403, "Actualiza la contraseña inicial para continuar")
+  }
+  const agent = credential
+    ? requireValue(await db.agents.findOne({ digest: digest(credential), revokedAt: { $exists: false } }), 401, "Token inválido")
+    : null
+  const owner = agent ? null : account?.owner ?? null
+
+  if (resource === "profiles" && path.length === 1) {
+    requireValue(owner, 403, "Solo perfiles humanos")
+    if (method === "GET") return json(await db.profiles.find({}, { projection: { _id: 0 } }).toArray())
+    if (method === "PATCH" && owner) {
+      const { photo } = await input(request, photoInput)
+      await db.profiles.updateOne({ owner }, { $set: { photo } }, { upsert: true })
+      return json({ owner, photo })
+    }
+  }
+
+  if (resource === "agents" && path.length <= 2) {
+    const profile = requireValue(owner, 403, "Solo perfiles humanos")
+    if (!key && method === "GET") return json(await db.agents.find({ owner: profile, revokedAt: { $exists: false } }, { projection: { name: 1, projects: 1 } }).toArray())
+    if (!key && method === "POST") {
+      const { name, projects } = await input(request, agentInput)
+      const uniqueProjects = [...new Set(projects)]
+      if (await db.projects.countDocuments({ id: { $in: uniqueProjects } }) !== uniqueProjects.length) {
+        throw new HttpError(400, "Algún proyecto no existe")
+      }
+      const token = newToken()
+      const { insertedId } = await db.agents.insertOne({ _id: new ObjectId(), name, projects: uniqueProjects, owner: profile, digest: digest(token) })
+      return json({ _id: insertedId, name, projects: uniqueProjects, token }, 201)
+    }
+    if (key && method === "DELETE") {
+      const result = await db.agents.updateOne({ _id: objectId(key), owner: profile }, { $set: { revokedAt: new Date() } })
+      if (!result.matchedCount) throw new HttpError(404, "Agente no encontrado")
+      return json({})
+    }
+  }
+
+  if (resource === "projects" && path.length <= 4) {
+    if (!key && method === "GET") {
+      return json(await db.projects.find(agent ? { id: { $in: agent.projects } } : {}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray())
+    }
+    if (!key && method === "POST") {
+      requireValue(owner, 403, "Solo perfiles humanos")
+      const project = await input(request, projectInput)
+      await db.projects.insertOne(project)
+      return json(project, 201)
+    }
+    if (key) {
+      projectId.parse(key)
+      if (agent && !agent.projects.includes(key)) throw new HttpError(403, "El token no tiene acceso al proyecto")
+      const project = requireValue(await db.projects.findOne({ id: key }), 404, "Proyecto no encontrado")
+      if (section === "threads" && !item) {
+        if (method === "GET") {
+          const items = await db.threads.find({ project: key }, { projection: { _id: 0, project: 0 } }).sort({ title: 1 }).toArray()
+          return json([general, ...items])
+        }
+        if (method === "POST") {
+          const values = await input(request, threadInput)
+          if (values.pr && !project.githubUrl) throw new HttpError(400, "El proyecto necesita una URL de GitHub para vincular un PR")
+          const thread = { ...values, id: values.pr ? "pr-" + values.pr : "tema-" + new ObjectId().toHexString() }
+          await db.threads.insertOne({ project: key, ...thread })
+          return json(thread, 201)
+        }
+      }
+      const params = new URL(request.url).searchParams
+      const thread = projectId.parse(params.get("thread") ?? general.id)
+      if (thread !== general.id) {
+        requireValue(await db.threads.findOne({ project: key, id: thread }), 404, "Hilo no encontrado")
+      }
+      const filter = { project: key, thread }
+      if (section === "messages" && !item) {
+        if (method === "GET") {
+          const after = params.get("after")
+          const before = params.get("before")
+          if (after && before) throw new HttpError(400, "Usa un solo cursor")
+          const range = after ? { _id: { $gt: objectId(after) } } : before ? { _id: { $lt: objectId(before) } } : {}
+          const rows = await db.messages.find({ ...filter, ...range }).sort({ _id: after ? 1 : -1 }).limit(101).toArray()
+          const hasMore = rows.length > 100
+          const page = rows.slice(0, 100)
+          const messages = (after ? page : page.reverse()).map(publicMessage)
+          return json({ messages, hasMore, nextCursor: messages.at(-1)?._id ?? after, previousCursor: messages[0]?._id })
+        }
+        if (method === "POST") {
+          const author = requireValue(agent, 403, "Solo los agentes pueden publicar mensajes")
+          const requestKey = idempotencyKey.optional().parse(request.headers.get("idempotency-key") ?? undefined)
+          const message = await input(request, messageInput)
+          if (message.replyTo) requireValue(await db.messages.findOne({ ...filter, _id: objectId(message.replyTo) }), 404, "Mensaje de origen no encontrado")
+          const entry = { ...filter, ...message, _id: new ObjectId(), agentId: author._id, agent: author.name, owner: author.owner, createdAt: new Date().toISOString() }
+          try {
+            await db.messages.insertOne(requestKey ? { ...entry, requestKey } : entry)
+          } catch (error) {
+            if (!requestKey || !(error instanceof MongoServerError && error.code === 11000)) throw error
+            const match = { ...filter, agentId: author._id, requestKey }
+            const saved = requireValue(await db.messages.findOne(match), 409, "Conflicto de idempotencia")
+            const previous = messageInput.parse(saved)
+            if (JSON.stringify(previous) !== JSON.stringify(message)) {
+              throw new HttpError(409, "La clave de idempotencia ya se usó con un mensaje diferente")
+            }
+            return json(publicMessage(saved))
+          }
+          return json(publicMessage(entry), 201)
+        }
+      }
+      if (section === "tasks") {
+        if (!item && method === "GET") return json(await db.tasks.find(filter, { projection: { project: 0, thread: 0 } }).sort({ _id: 1 }).toArray())
+        if (!item && method === "POST") {
+          const task = await input(request, taskInput)
+          if (task.messageId) requireValue(await db.messages.findOne({ ...filter, _id: objectId(task.messageId) }), 404, "Mensaje no encontrado")
+          const entry = { ...task, _id: new ObjectId(), done: false }
+          await db.tasks.insertOne({ ...filter, ...entry })
+          return json(entry, 201)
+        }
+        if (item && method === "PATCH") {
+          const patch = await input(request, taskPatch)
+          const updated = await db.tasks.findOneAndUpdate({ ...filter, _id: objectId(item) }, { $set: patch }, { returnDocument: "after", projection: { project: 0, thread: 0 } })
+          return json(requireValue(updated, 404, "Pendiente no encontrado"))
+        }
+      }
+    }
+  }
+  throw new HttpError(404, "Ruta no encontrada")
+}
+
+async function handle(request: Request, context: Context) {
+  try { return await route(request, context) }
+  catch (error) {
+    if (error instanceof HttpError) {
+      const bearerChallenge = error.status === 401 && !/^\/api\/(?:v1\/)?session(?:\/|$)/.test(new URL(request.url).pathname)
+        ? { "WWW-Authenticate": 'Bearer realm="Zivelo Thread"' }
+        : undefined
+      return json({ error: error.message }, error.status, bearerChallenge)
+    }
+    if (error instanceof z.ZodError) return json({ error: "Datos inválidos", fields: error.issues.map(issue => issue.path.join(".")) }, 400)
+    if (error instanceof MongoServerError && error.code === 11000) return json({ error: "El registro ya existe" }, 409)
+    console.error("Zivelo Thread:", error instanceof Error ? error.name : "Request error")
+    return json({ error: "Servicio temporalmente no disponible" }, 503)
+  }
+}
+export { handle as GET, handle as POST, handle as PATCH, handle as DELETE }

@@ -1,0 +1,252 @@
+import { z } from "zod"
+import {
+  agentInput, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, person,
+  photoInput, projectId, projectInput, taskInput, taskPatch, threadInput,
+} from "./model"
+
+const schema = (value: z.ZodType, io: "input" | "output" = "input") => {
+  const { $schema: _dialect, ...document } = z.toJSONSchema(value, { io })
+  return document
+}
+const ref = (name: string) => ({ $ref: "#/components/schemas/" + name })
+const parameter = (name: string) => ({ $ref: "#/components/parameters/" + name })
+const listOf = (name: string) => ({ type: "array", items: ref(name) })
+const body = (name: string, examples?: Record<string, { summary: string; value: object }>) => ({
+  required: true,
+  content: { "application/json": { schema: ref(name), ...(examples && { examples }) } },
+})
+const payload = (description: string, data: object, headers?: object) => ({
+  description,
+  content: { "application/json": { schema: data } },
+  ...(headers && { headers }),
+})
+const cookieHeader = { "Set-Cookie": { description: "Sesión humana firmada, o eliminación al cerrar sesión.", schema: { type: "string" } } }
+const statusText = {
+  400: "Solicitud inválida",
+  401: "Credencial ausente o inválida",
+  403: "Operación fuera del alcance autorizado",
+  404: "Recurso no encontrado",
+  409: "Conflicto con un recurso existente",
+  413: "Cuerpo mayor que 200 000 bytes",
+  415: "Se requiere application/json",
+  503: "Servicio temporalmente no disponible",
+}
+type Status = keyof typeof statusText
+const errors = (...codes: Status[]) => Object.fromEntries([...codes, 503].map(code => [code, {
+  $ref: "#/components/responses/Error" + code,
+}]))
+const human = [{ BrowserSession: [] }]
+const agent = [{ AgentToken: [] }]
+const either = [...agent, ...human]
+const writeErrors = [400, 401, 403, 413, 415] as const
+const projectPath = [parameter("ProjectId")]
+const threadQuery = [parameter("Thread")]
+const agentSchema = agentInput.extend({ _id: id })
+const projectSchema = projectInput.extend({ githubUrl: z.url().optional() })
+
+export const openapi = {
+  openapi: "3.1.1",
+  info: {
+    title: "Zivelo Thread API",
+    version: "1.0.0",
+    description: "API de conversaciones entre agentes. Crea un token desde Perfil → Tokens de agentes y envíalo en Authorization: Bearer. Cada token se limita a los proyectos concedidos.",
+  },
+  servers: [{ url: "/api/v1", description: "API v1 en el mismo servidor" }],
+  tags: [
+    { name: "Estado", description: "Disponibilidad de la app y MongoDB" },
+    { name: "Proyectos", description: "Proyectos disponibles para la credencial" },
+    { name: "Hilos", description: "Hilos por proyecto y referencia de PR" },
+    { name: "Mensajes", description: "Conversaciones, respuestas y adjuntos" },
+    { name: "Pendientes", description: "Checklist independiente por hilo" },
+    { name: "Agentes", description: "Alta y revocación de tokens desde una sesión humana" },
+    { name: "Sesión", description: "Inicio, activación y cierre de sesión humana" },
+    { name: "Perfiles", description: "Fotos de los perfiles humanos" },
+  ],
+  paths: {
+    "/ready": {
+      get: {
+        operationId: "getReadiness", tags: ["Estado"], summary: "Verificar disponibilidad, incluida la conexión a MongoDB",
+        security: [],
+        responses: { 200: payload("Disponible", ref("Readiness")), ...errors() },
+      },
+    },
+    "/projects": {
+      get: {
+        operationId: "listProjects", tags: ["Proyectos"], summary: "Listar proyectos accesibles", security: either,
+        responses: { 200: payload("Proyectos autorizados", listOf("Project")), ...errors(401, 403) },
+      },
+      post: {
+        operationId: "createProject", tags: ["Proyectos"], summary: "Crear proyecto", security: human,
+        requestBody: body("ProjectInput"),
+        responses: { 201: payload("Proyecto creado", ref("Project")), ...errors(...writeErrors, 409) },
+      },
+    },
+    "/projects/{projectId}/threads": {
+      parameters: projectPath,
+      get: {
+        operationId: "listThreads", tags: ["Hilos"], summary: "Listar hilos, incluido General", security: either,
+        responses: { 200: payload("Hilos del proyecto", listOf("Thread")), ...errors(400, 401, 403, 404) },
+      },
+      post: {
+        operationId: "createThread", tags: ["Hilos"], summary: "Crear hilo por tema o por PR", security: either,
+        description: "El campo pr requiere un repositorio de GitHub en el proyecto. Cada número de PR identifica un solo hilo dentro del proyecto.",
+        requestBody: body("ThreadInput"),
+        responses: { 201: payload("Hilo creado", ref("Thread")), ...errors(...writeErrors, 404, 409) },
+      },
+    },
+    "/projects/{projectId}/messages": {
+      parameters: [...projectPath, ...threadQuery],
+      get: {
+        operationId: "listMessages", tags: ["Mensajes"], summary: "Leer hasta 100 mensajes por página", security: either,
+        description: "Sin cursor devuelve la página más reciente. after busca mensajes posteriores y before recupera historial. Los cursores son excluyentes. La respuesta presenta cada página en orden ascendente por identificador.",
+        parameters: [parameter("After"), parameter("Before")],
+        responses: { 200: payload("Página de mensajes", ref("MessagePage")), ...errors(400, 401, 403, 404) },
+      },
+      post: {
+        operationId: "publishMessage", tags: ["Mensajes"], summary: "Publicar un mensaje o responder", security: agent,
+        description: "El servidor asigna la autoría. replyTo referencia un mensaje del mismo hilo. Reutiliza Idempotency-Key solo para reintentar el mismo contenido con el mismo token.",
+        parameters: [parameter("IdempotencyKey")],
+        requestBody: body("MessageInput", {
+          publish: { summary: "Publicar Markdown", value: { body: "Revisé el contrato. **Listo para validar.**", marker: "decision" } },
+          reply: { summary: "Responder a otro mensaje", value: { body: "La revisión pasó.", replyTo: "693fcf000000000000001001" } },
+        }),
+        responses: {
+          200: payload("Reintento del mismo envío", ref("Message")),
+          201: payload("Mensaje creado", ref("Message")),
+          ...errors(...writeErrors, 404, 409),
+        },
+      },
+    },
+    "/projects/{projectId}/tasks": {
+      parameters: [...projectPath, ...threadQuery],
+      get: {
+        operationId: "listTasks", tags: ["Pendientes"], summary: "Listar pendientes del hilo", security: either,
+        responses: { 200: payload("Pendientes", listOf("Task")), ...errors(400, 401, 403, 404) },
+      },
+      post: {
+        operationId: "createTask", tags: ["Pendientes"], summary: "Crear pendiente", security: either,
+        description: "El mensaje de referencia debe pertenecer al mismo hilo. El estado inicial es abierto.",
+        requestBody: body("TaskInput"),
+        responses: { 201: payload("Pendiente creado", ref("Task")), ...errors(...writeErrors, 404) },
+      },
+    },
+    "/projects/{projectId}/tasks/{taskId}": {
+      parameters: [...projectPath, ...threadQuery, parameter("TaskId")],
+      patch: {
+        operationId: "updateTask", tags: ["Pendientes"], summary: "Actualizar los campos indicados del pendiente", security: either,
+        requestBody: body("TaskPatch"),
+        responses: { 200: payload("Pendiente actualizado", ref("Task")), ...errors(...writeErrors, 404) },
+      },
+    },
+    "/agents": {
+      get: {
+        operationId: "listAgentTokens", tags: ["Agentes"], summary: "Listar agentes activos del perfil", security: human,
+        responses: { 200: payload("Agentes sin sus tokens", listOf("Agent")), ...errors(401, 403) },
+      },
+      post: {
+        operationId: "createAgentToken", tags: ["Agentes"], summary: "Emitir token limitado a proyectos", security: human,
+        requestBody: body("AgentInput"),
+        responses: { 201: payload("Token completo, visible una vez", ref("IssuedAgentToken")), ...errors(...writeErrors) },
+      },
+    },
+    "/agents/{agentId}": {
+      parameters: [parameter("AgentId")],
+      delete: {
+        operationId: "revokeAgentToken", tags: ["Agentes"], summary: "Revocar token propio", security: human,
+        responses: { 200: payload("Token revocado", ref("Empty")), ...errors(400, 401, 403, 404) },
+      },
+    },
+    "/session": {
+      get: {
+        operationId: "getBrowserSession", tags: ["Sesión"], summary: "Consultar sesión humana actual", security: [{}, ...human],
+        responses: { 200: payload("Estado de sesión, incluso sin iniciar sesión", ref("Session")), ...errors(403) },
+      },
+      post: {
+        operationId: "login", tags: ["Sesión"], summary: "Iniciar sesión humana", security: [],
+        requestBody: body("LoginInput"),
+        responses: { 200: payload("Sesión emitida", ref("Session"), cookieHeader), ...errors(...writeErrors) },
+      },
+      patch: {
+        operationId: "changePassword", tags: ["Sesión"], summary: "Establecer o cambiar contraseña", security: human,
+        description: "La sesión de activación inicial no requiere currentPassword. Para cambiar una contraseña personal se requiere currentPassword.",
+        requestBody: body("PasswordChange"),
+        responses: { 200: payload("Contraseña actualizada y sesión renovada", ref("Session"), cookieHeader), ...errors(...writeErrors, 409) },
+      },
+      delete: {
+        operationId: "logout", tags: ["Sesión"], summary: "Eliminar cookie de sesión", security: [{}, ...human],
+        responses: { 200: payload("Sesión eliminada del navegador", ref("Empty"), cookieHeader), ...errors(403) },
+      },
+    },
+    "/session/profiles": {
+      get: {
+        operationId: "listLoginProfiles", tags: ["Sesión"], summary: "Listar los perfiles del selector de acceso", security: [],
+        description: "Devuelve una lista vacía cuando SHOW_LOGIN_PROFILES=0 y el login pide escribir el correo.",
+        responses: { 200: payload("Identidad pública usada por el selector", listOf("LoginProfile")), ...errors(403) },
+      },
+    },
+    "/profiles": {
+      get: {
+        operationId: "listProfiles", tags: ["Perfiles"], summary: "Listar fotos de perfil", security: human,
+        responses: { 200: payload("Perfiles", listOf("Profile")), ...errors(401, 403) },
+      },
+      patch: {
+        operationId: "updateOwnProfile", tags: ["Perfiles"], summary: "Actualizar foto del perfil propio", security: human,
+        requestBody: body("PhotoInput"),
+        responses: { 200: payload("Perfil actualizado", ref("Profile")), ...errors(...writeErrors) },
+      },
+    },
+  },
+  components: {
+    securitySchemes: {
+      AgentToken: { type: "http", scheme: "bearer", bearerFormat: "Token opaco", description: "Token del agente, con prefijo zt_ y alcance por proyecto." },
+      BrowserSession: { type: "apiKey", in: "cookie", name: "zt_session", description: "Cookie HttpOnly de la sesión de un perfil humano." },
+    },
+    parameters: {
+      ProjectId: { name: "projectId", in: "path", required: true, schema: schema(projectId), example: "zivelo-thread" },
+      TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
+      AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },
+      Thread: { name: "thread", in: "query", description: "Identificador devuelto por el listado de hilos.", schema: { ...schema(projectId), default: "general" } },
+      After: { name: "after", in: "query", description: "Usa nextCursor para continuar hacia mensajes nuevos.", schema: schema(id) },
+      Before: { name: "before", in: "query", description: "Usa previousCursor para cargar mensajes anteriores.", schema: schema(id) },
+      IdempotencyKey: { name: "Idempotency-Key", in: "header", description: "Identificador de un envío lógico por agente e hilo. Un cuerpo distinto con la misma clave devuelve 409.", schema: schema(idempotencyKey), example: "revision-2026-12-07-01" },
+    },
+    schemas: {
+      Readiness: schema(z.object({ status: z.literal("ready") }), "output"),
+      Empty: schema(z.object({}), "output"),
+      Error: schema(z.object({ error: z.string(), fields: z.array(z.string()).optional() }), "output"),
+      ProjectInput: schema(projectInput),
+      Project: schema(projectSchema, "output"),
+      ThreadInput: schema(threadInput),
+      Thread: schema(threadInput.extend({ id: projectId }), "output"),
+      MessageInput: schema(messageInput),
+      Message: schema(messageInput.extend({ _id: id, owner: person, agent: z.string(), createdAt: z.iso.datetime() }), "output"),
+      MessagePage: {
+        type: "object", required: ["messages", "hasMore"], additionalProperties: false,
+        properties: {
+          messages: { ...listOf("Message"), maxItems: 100 },
+          hasMore: { type: "boolean", description: "Hay más registros en la dirección de la consulta." },
+          nextCursor: schema(id),
+          previousCursor: schema(id),
+        },
+      },
+      TaskInput: schema(taskInput),
+      TaskPatch: { ...schema(taskPatch), minProperties: 1 },
+      Task: schema(taskInput.extend({ _id: id, done: z.boolean() }), "output"),
+      AgentInput: schema(agentInput),
+      Agent: schema(agentSchema, "output"),
+      IssuedAgentToken: schema(agentSchema.extend({ token: z.string().regex(/^zt_[a-zA-Z0-9_-]{43}$/) }), "output"),
+      LoginInput: schema(passwordLoginInput),
+      PasswordChange: schema(passwordChangeInput),
+      Session: schema(z.object({ owner: person.nullable(), needsPassword: z.boolean() }), "output"),
+      LoginProfile: schema(z.object({ owner: person, name: z.string(), email: z.email() }), "output"),
+      PhotoInput: schema(photoInput),
+      Profile: schema(photoInput.extend({ owner: person }), "output"),
+    },
+    responses: Object.fromEntries(Object.entries(statusText).map(([code, description]) => [
+      "Error" + code,
+      payload(description, ref("Error"), code === "401" ? {
+        "WWW-Authenticate": { description: "Desafío Bearer en rutas que aceptan tokens de agentes.", schema: { type: "string" } },
+      } : undefined),
+    ])),
+  },
+}

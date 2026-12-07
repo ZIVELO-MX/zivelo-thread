@@ -1,0 +1,312 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
+import { DashboardShell } from "@/components/dashboard/dashboard-shell"
+import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
+import { Separator } from "@/components/ui/separator"
+import { ProjectIcon } from "@/components/project-icon"
+import { ProjectForm, ThreadForm } from "@/components/project-forms"
+import { SidebarTooltip } from "@/components/sidebar-tooltip"
+import { InitialPassword, SignIn } from "@/components/sign-in"
+import { ZiveloBrand, ZiveloMark } from "@/components/zivelo-mark"
+import { Settings } from "@/components/settings"
+import { TaskTable } from "@/components/task-table"
+import { ThreadApi } from "@/components/thread-api"
+import { Thread } from "@/components/thread"
+import { api, errorText } from "@/lib/client"
+import { emails, general, people, type Message, type Person, type Profile, type Project, type ProjectThread, type Session, type Task } from "@/lib/model"
+import { cn } from "@/lib/utils"
+
+type MessagePage = { messages: Message[]; hasMore: boolean; nextCursor?: string; previousCursor?: string }
+
+function ProjectWorkspace({ project, thread, profiles }: { project: Project; thread: ProjectThread; profiles: Profile[] }) {
+  const [messages, setMessages] = useState<Message[]>([])
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [older, setOlder] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [connectionError, setConnectionError] = useState("")
+  const [actionError, setActionError] = useState("")
+  const base = "projects/" + project.id
+  const query = "?thread=" + thread.id
+  useEffect(() => {
+    let stopped = false
+    let timeout: ReturnType<typeof setTimeout>
+    let currentCursor: string | undefined
+    let initial = true
+    async function poll() {
+      try {
+        const following = Boolean(currentCursor)
+        const [page, items] = await Promise.all([
+          api<MessagePage>(base + "/messages" + query + (currentCursor ? "&after=" + currentCursor : "")),
+          api<Task[]>(base + "/tasks" + query),
+        ])
+        if (stopped) return
+        setMessages(current => {
+          const ids = new Set(current.map(message => message._id))
+          return [...current, ...page.messages.filter(message => !ids.has(message._id))]
+        })
+        if (initial) setOlder(page.hasMore)
+        initial = false
+        currentCursor = page.nextCursor || currentCursor
+        setTasks(items)
+        setConnectionError("")
+        setLoaded(true)
+        timeout = setTimeout(poll, following && page.hasMore ? 100 : 4000)
+      } catch (error) {
+        if (!stopped) {
+          setConnectionError(errorText(error))
+          timeout = setTimeout(poll, 5000)
+        }
+      }
+    }
+    void poll()
+    return () => { stopped = true; clearTimeout(timeout) }
+  }, [base, query])
+
+  async function loadOlder() {
+    if (!messages.length) return
+    setLoadingOlder(true)
+    setActionError("")
+    try {
+      const page = await api<MessagePage>(base + "/messages" + query + "&before=" + messages[0]._id)
+      setMessages(current => [...page.messages, ...current])
+      setOlder(page.hasMore)
+    } catch (error) { setActionError(errorText(error)) }
+    finally { setLoadingOlder(false) }
+  }
+
+  async function toggle(task: Task) {
+    setActionError("")
+    try {
+      const update = await api<Task>(base + "/tasks/" + task._id + query, "PATCH", { done: !task.done })
+      setTasks(items => items.map(item => item._id === update._id ? update : item))
+    } catch (error) { setActionError(errorText(error)) }
+  }
+  return <div className="grid min-h-full items-start lg:grid-cols-[minmax(0,1fr)_18rem]">
+    <section aria-label="Hilo del proyecto" className="min-w-0 px-4 py-5 sm:px-7">
+      {(connectionError || actionError) && <p role="alert" className="mb-5 rounded-lg border bg-accent p-3 text-sm text-destructive">{actionError || connectionError}</p>}
+      {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={loadOlder} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
+      {loaded ? <Thread messages={messages} profiles={profiles} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
+    </section>
+    <aside className="min-w-0 border-t bg-[#fbfafa] p-4 lg:sticky lg:top-0 lg:h-[calc(100dvh-3.5rem)] lg:overflow-y-auto lg:border-t-0 lg:border-l">
+      <TaskTable tasks={tasks} toggle={toggle} />
+    </aside>
+  </div>
+}
+
+function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }) {
+  const [projects, setProjects] = useState<Project[]>([])
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [active, setActive] = useState("fidelity")
+  const [activeThread, setActiveThread] = useState("pr-182")
+  const [threads, setThreads] = useState<ProjectThread[]>([])
+  const [folderOpen, setFolderOpen] = useState(true)
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobile, setMobile] = useState(false)
+  const [panel, setPanel] = useState<"thread" | "profile" | "project" | "new-thread">("thread")
+  const [error, setError] = useState("")
+  const [tokenProject, setTokenProject] = useState<string>()
+  const [revision, setRevision] = useState(0)
+  const project = projects.find(item => item.id === active) ?? projects[0]
+  const thread = threads.find(item => item.id === activeThread) ?? (activeThread === general.id ? general : undefined)
+  const projectKey = project?.id
+  const photo = profiles.find(profile => profile.owner === owner)?.photo || null
+
+  useEffect(() => {
+    let alive = true
+    Promise.all([api<Project[]>("projects"), api<Profile[]>("profiles")]).then(([projects, profiles]) => {
+      if (alive) { setProjects(projects); setProfiles(profiles); setError("") }
+    }).catch(error => { if (alive) setError(errorText(error)) })
+    return () => { alive = false }
+  }, [revision])
+
+  useEffect(() => {
+    if (!projectKey) return
+    let alive = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh(initial = false) {
+      try {
+        const items = await api<ProjectThread[]>("projects/" + projectKey + "/threads")
+        if (alive) setThreads(previous => {
+          const ids = new Set(items.map(item => item.id))
+          return [...items, ...previous.filter(item => !ids.has(item.id))]
+        })
+      } catch (error) {
+        if (initial && alive) setError(errorText(error))
+      } finally {
+        if (alive) timer = setTimeout(refresh, 5000)
+      }
+    }
+    void refresh(true)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [projectKey])
+
+  function selectFolder(item: Project) {
+    setError("")
+    if (item.id !== active) {
+      setThreads([general])
+      setActive(item.id)
+      setActiveThread(general.id)
+      setFolderOpen(true)
+    } else if (collapsed || panel !== "thread") {
+      setFolderOpen(true)
+    }
+    setCollapsed(false)
+    setPanel("thread")
+  }
+
+  const sidebar = <aside id="project-navigation" className={cn(
+    "z-20 flex shrink-0 flex-col border-r bg-white motion-safe:transition-[width] motion-safe:duration-200 lg:sticky lg:top-0 lg:h-dvh",
+    collapsed ? "lg:w-16" : "lg:w-64",
+    mobile ? "fixed inset-y-0 left-0 w-64 max-w-[calc(100vw-2rem)] shadow-lg sidebar-mobile-entry lg:shadow-none" : "hidden lg:flex",
+  )}>
+    <div className={cn("flex h-14 shrink-0 items-center gap-2 px-3",
+      collapsed && !mobile ? "justify-center px-1" : "justify-between")}>
+      {collapsed && !mobile ? <SidebarTooltip label="Expandir navegación">
+        <button type="button" className="group/logo relative shrink-0 rounded-lg"
+          aria-label="Expandir navegación" aria-expanded={false} aria-controls="project-navigation" onClick={() => setCollapsed(false)}>
+          <span className="block motion-safe:transition-opacity group-hover/logo:opacity-0 group-focus-visible/logo:opacity-0"><ZiveloMark /></span>
+          <span aria-hidden="true" className="absolute inset-0 grid place-items-center rounded-lg bg-muted text-foreground opacity-0 motion-safe:transition-opacity group-hover/logo:opacity-100 group-focus-visible/logo:opacity-100">
+            <PanelLeftOpen className="size-4" />
+          </span>
+        </button>
+      </SidebarTooltip> : <>
+        <ZiveloBrand />
+        <SidebarTooltip label={mobile ? "Cerrar proyectos" : "Colapsar navegación"}>
+          <Button type="button" variant="ghost" size="icon" aria-label={mobile ? "Cerrar proyectos" : "Colapsar navegación"}
+            aria-expanded aria-controls="project-navigation" onClick={() => mobile ? setMobile(false) : setCollapsed(true)}>
+            <PanelLeftClose />
+          </Button>
+        </SidebarTooltip>
+      </>}
+    </div>
+    <Separator />
+    <nav className="flex-1 overflow-y-auto px-2 py-4" aria-label="Proyectos">
+      <div className={cn("mb-2 flex items-center justify-between px-2", collapsed && "lg:justify-center lg:px-0")}>
+        <span className={cn("text-xs font-medium text-muted-foreground", collapsed && "lg:hidden")}>Proyectos</span>
+        <SidebarTooltip label="Nuevo proyecto">
+          <Button variant="ghost" size="icon" className="size-7" aria-label="Nuevo proyecto" onClick={() => { setPanel("project"); setMobile(false) }}><Plus /></Button>
+        </SidebarTooltip>
+      </div>
+      <div className="space-y-3">
+        {projects.map(item => {
+          const current = item.id === project?.id
+          const compact = collapsed && !mobile
+          const expanded = current && folderOpen && !compact
+          return <Collapsible key={item.id} open={expanded} onOpenChange={open => {
+            if (current && !compact && panel === "thread") setFolderOpen(open)
+          }}>
+            <SidebarTooltip label={item.name}>
+              <CollapsibleTrigger asChild>
+                <Item asChild size="sm" className={cn("min-h-10 w-full flex-nowrap gap-3 rounded-lg px-2 text-left text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:border-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:ring-0",
+                  compact && "justify-center", current && "text-foreground")}>
+                  <button type="button" aria-label={item.name} onClick={() => selectFolder(item)}>
+                    <ProjectIcon project={item} />
+                    {!compact && <><ItemContent className="min-w-0"><ItemTitle className={cn("block truncate", current && "font-semibold")}>{item.name}</ItemTitle></ItemContent>
+                      <ChevronDown aria-hidden="true" className={cn("size-3 shrink-0 text-muted-foreground motion-safe:transition-transform", !expanded && "-rotate-90")} /></>}
+                  </button>
+                </Item>
+              </CollapsibleTrigger>
+            </SidebarTooltip>
+            {current && !compact && <CollapsibleContent className="expand-panel">
+              <ul className="my-1.5 ml-5 space-y-1 border-l pl-2">
+                {threads.map(channel => {
+                  const label = channel.pr ? "PR #" + channel.pr + " · " + channel.title : channel.title
+                  return <li key={channel.id}>
+                    <SidebarTooltip label={label}>
+                      <button type="button" aria-current={panel === "thread" && activeThread === channel.id ? "page" : undefined}
+                        className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors aria-[current=page]:bg-[#f1f0f0] aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+                        onClick={() => { setActiveThread(channel.id); setPanel("thread"); setMobile(false); setError("") }}>
+                        {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
+                        <span className="truncate">{label}</span>
+                      </button>
+                    </SidebarTooltip>
+                  </li>
+                })}
+              </ul>
+            </CollapsibleContent>}
+          </Collapsible>
+        })}
+      </div>
+    </nav>
+    <div className="border-t p-2">
+      <SidebarProfile name={people[owner]} businessName={people[owner]} email={emails[owner]} color="#b8202b" photo={photo}
+        collapsed={collapsed && !mobile}>
+        <DropdownMenuItem onSelect={() => { setTokenProject(undefined); setPanel("profile"); setMobile(false) }}><KeyRound className="size-4" /> Tokens de agentes</DropdownMenuItem>
+        <DropdownMenuItem onSelect={async () => {
+          try { await api("session", "DELETE"); signedOut() }
+          catch (error) { setError(errorText(error)) }
+        }}><LogOut className="size-4" /> Cerrar sesión</DropdownMenuItem>
+      </SidebarProfile>
+    </div>
+  </aside>
+
+  return <DashboardShell sidebar={<>{mobile && <button type="button" aria-label="Cerrar navegación" className="fixed inset-0 z-10 bg-black/30 motion-safe:animate-[sidebar-scrim-in_180ms_ease-out] lg:hidden" onClick={() => setMobile(false)} />}{sidebar}</>}
+    header={<header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-white px-4 sm:px-6">
+      <Button className="lg:hidden" variant="ghost" size="icon" aria-label="Abrir proyectos" aria-expanded={mobile}
+        aria-controls="project-navigation" onClick={() => setMobile(true)}><Menu /></Button>
+      {panel === "thread" && project ? <>
+        <ProjectIcon project={project} />
+        <h1 className="truncate text-sm font-semibold">{project.name}{thread && <span className="font-normal text-muted-foreground"> / {thread.title}</span>}</h1>
+        {project.githubUrl && <SidebarTooltip label="Abrir repositorio en GitHub" side="bottom">
+          <a href={project.githubUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir repositorio en GitHub"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><ExternalLink className="size-4" /></a>
+        </SidebarTooltip>}
+        {project.githubUrl && thread?.pr && <a href={project.githubUrl + "/pull/" + thread.pr} target="_blank" rel="noopener noreferrer"
+          className="shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent">PR #{thread.pr}</a>}
+        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+          <span className="hidden text-xs text-muted-foreground md:inline">Solo lectura</span>
+          {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
+            setTokenProject(project.id)
+            setPanel("profile")
+          }} />}
+          <SidebarTooltip label={"Nuevo hilo en " + project.name} side="bottom">
+            <Button type="button" variant="ghost" size="sm" aria-label={"Nuevo hilo en " + project.name}
+              onClick={() => { setPanel("new-thread"); setMobile(false) }}><Plus /><span className="hidden sm:inline">Nuevo hilo</span></Button>
+          </SidebarTooltip>
+        </div>
+      </> : <span className="text-sm font-semibold">Zivelo Thread</span>}
+    </header>} mainClassName="min-w-0 p-0!">
+    {error && <div className="flex items-center gap-3 px-5 py-3 text-sm text-destructive" role="alert">{error}
+      {!projects.length && <Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>Reintentar</Button>}
+    </div>}
+    {panel === "thread" && project && thread && <ProjectWorkspace key={project.id + "/" + thread.id} project={project} thread={thread} profiles={profiles} />}
+    {panel === "thread" && (!project || !thread) && !error && <p className="p-6 text-sm text-muted-foreground">Cargando hilos…</p>}
+    {panel === "profile" && <div className="p-5 sm:p-8"><Settings owner={owner} photo={photo} projects={projects} initialProject={tokenProject} close={() => setPanel("thread")}
+      updated={profile => setProfiles(items => [...items.filter(item => item.owner !== owner), profile])} /></div>}
+    {panel === "project" && <ProjectForm cancel={() => setPanel("thread")} done={created => {
+      setProjects(items => [...items, created])
+      setActive(created.id)
+      setThreads([general])
+      setActiveThread(general.id)
+      setFolderOpen(true)
+      setPanel("thread")
+    }} />}
+    {panel === "new-thread" && project && <ThreadForm key={project.id} project={project} existing={threads} cancel={() => setPanel("thread")} done={created => {
+      setThreads(items => items.some(item => item.id === created.id) ? items : [...items, created])
+      setFolderOpen(true)
+      setActiveThread(created.id)
+      setPanel("thread")
+    }} />}
+  </DashboardShell>
+}
+
+export function Workspace() {
+  const [session, setSession] = useState<Session | undefined>(undefined)
+  const signedOut = () => setSession({ owner: null })
+  useEffect(() => {
+    let active = true
+    api<Session>("session").then(session => { if (active) setSession(session) }).catch(() => { if (active) setSession({ owner: null }) })
+    return () => { active = false }
+  }, [])
+  if (session === undefined) return <main className="grid min-h-dvh place-items-center text-sm text-muted-foreground" role="status">Abriendo Zivelo Thread…</main>
+  if (!session.owner) return <SignIn signedIn={setSession} />
+  if (session.needsPassword) return <InitialPassword updated={setSession} signedOut={signedOut} />
+  return <SignedIn key={session.owner} owner={session.owner} signedOut={signedOut} />
+}
