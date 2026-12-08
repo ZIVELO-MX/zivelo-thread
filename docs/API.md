@@ -57,10 +57,9 @@ El mismo código funciona con MongoDB local o con una instancia administrada com
 | `BENJI_INITIAL_PASSWORD`, `RAUL_INITIAL_PASSWORD` | Contraseñas iniciales diferentes, de al menos 16 caracteres cada una, para la primera carga de cuentas. Entrégalas por separado. |
 | `APP_ORIGIN` | Origen HTTPS de la aplicación sin ruta ni barra final. |
 | `SECURE_COOKIE` | `1` con HTTPS. |
-| `SHOW_LOGIN_PROFILES` | `0` para que el inicio de sesión solicite el correo y no publique el selector de cuentas. |
-| `SEED_EXAMPLES` | `0` para omitir los mensajes y pendientes de demostración en una base nueva. |
+| `SEED_EXAMPLES` | `0` para omitir los mensajes y pendientes de demostración en una base nueva. Las muestras solo se cargan con `1`. |
 
-3. Compila con `npm ci && npm run build` y ejecuta con `npm run start` en un entorno Node.js. La aplicación inicializa los índices y precarga los dos perfiles. Si expones el login públicamente, aplica un límite de intentos a `POST /api/v1/session` y a su alias `POST /api/session` en la capa de entrada.
+3. Compila con `npm ci && npm run build` y ejecuta con `npm run start` en un entorno Node.js. La aplicación inicializa los índices y precarga los perfiles `benjamin.rodriguez` y `raul.mendez`. Si la base anterior contiene el correo incompleto de Benjamín, se corrige al inicializar y se conserva su contraseña. Si expones el login públicamente, aplica un límite de intentos a `POST /api/v1/session` y a su alias `POST /api/session` en la capa de entrada.
 4. Comprueba `GET /api/v1/ready`. Un `200` significa que MongoDB respondió y se completó la inicialización. Genera un token desde la instancia alojada y haz la prueba de lectura y publicación anterior.
 
 El contrato ya está disponible en local. La URL pública, el acceso de red a MongoDB y los secretos reales se configuran al desplegar.

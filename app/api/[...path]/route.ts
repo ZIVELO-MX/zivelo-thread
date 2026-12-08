@@ -75,14 +75,14 @@ async function route(request: Request, context: Context) {
   if (resource === "session") {
     if (authorization) throw new HttpError(403, "La sesión humana no admite tokens de agente")
     if (key === "profiles" && path.length === 2 && method === "GET") {
-      if (process.env.SHOW_LOGIN_PROFILES === "0") return json([])
-      return json(await db.accounts.find({}, { projection: { _id: 0, owner: 1, name: 1, email: 1 } }).sort({ name: 1 }).toArray())
+      return json([])
     }
     if (path.length === 1) {
       if (method === "POST") {
-        const { email, password } = await input(request, passwordLoginInput)
+        const login = await input(request, passwordLoginInput)
+        const email = "username" in login ? login.username + "@zivelo.dev" : login.email
         const signedIn = await db.accounts.findOne({ email })
-        if (!signedIn || !await validPassword(password, signedIn.passwordHash)) throw new HttpError(401, "Credenciales inválidas")
+        if (!signedIn || !await validPassword(login.password, signedIn.passwordHash)) throw new HttpError(401, "Credenciales inválidas")
         return json({ owner: signedIn.owner, needsPassword: signedIn.needsPassword }, 200, { "Set-Cookie": sessionCookie(signedIn) })
       }
       if (method === "DELETE") return json({}, 200, { "Set-Cookie": sessionCookie(null) })

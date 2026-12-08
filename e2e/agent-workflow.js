@@ -33,10 +33,8 @@ async page => {
   const openapi = await client.get(origin + "/api/openapi.json").then(response => response.json());
   check(openapi.openapi === "3.1.1" && openapi.paths["/projects/{projectId}/messages"].post, "Contrato no disponible");
   await page.goto(origin);
-  const choose = page.getByRole("combobox", { name: "Perfil" });
-  await choose.click();
-  await page.getByRole("option", { name: /Raúl/ }).waitFor();
-  await page.getByRole("option", { name: /Benji/ }).click();
+  check((await request("/session/profiles", 200)).data.length === 0, "El login expone perfiles");
+  await page.getByLabel("Usuario o correo de Zivelo").fill("benjamin.rodriguez");
   await page.getByLabel("Contraseña", { exact: true }).fill(initial);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await page.getByRole("heading", { name: "Elige tu contraseña" }).waitFor();
@@ -105,7 +103,7 @@ async page => {
   await tokenField.waitFor({ state: "hidden" });
 
   const { cookie: pendingRaul } = await request("/session", 200, {
-    method: "POST", body: { email: "raul.mendez@zivelo.dev", password: initial },
+    method: "POST", body: { username: "raul.mendez", password: initial },
   });
   const { cookie: raul } = await request("/session", 200, {
     method: "PATCH", cookie: pendingRaul, body: { newPassword: raulPassword },

@@ -1,12 +1,11 @@
 "use client"
 
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react"
+import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { api, errorText } from "@/lib/client"
-import type { LoginProfile, Session } from "@/lib/model"
+import type { Session } from "@/lib/model"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ZiveloBrand } from "@/components/zivelo-mark"
 
 function AuthCard({ title, children }: { title: string; children: ReactNode }) {
@@ -33,25 +32,14 @@ function PasswordField({ label, error, ...props }: {
 }
 
 export function SignIn({ signedIn }: { signedIn: (session: Session) => void }) {
-  const [profiles, setProfiles] = useState<LoginProfile[]>([])
-  const [email, setEmail] = useState("")
-  const [profilesLoaded, setProfilesLoaded] = useState(false)
   const [passwordError, setPasswordError] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
-  const [reload, setReload] = useState(0)
-  useEffect(() => {
-    let active = true
-    api<LoginProfile[]>("session/profiles").then(items => {
-      if (active) { setProfiles(items); setEmail(items[0]?.email ?? ""); setProfilesLoaded(true); setError("") }
-    }).catch(error => { if (active) setError(errorText(error)) })
-    return () => { active = false }
-  }, [reload])
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const password = new FormData(form).get("password")
+    const { username, password } = Object.fromEntries(new FormData(form))
     setError("")
     if (!password) {
       setPasswordError("Escribe tu contraseña.")
@@ -59,40 +47,29 @@ export function SignIn({ signedIn }: { signedIn: (session: Session) => void }) {
       return
     }
     setPasswordError("")
-    setBusy(true)
-    const address = email.trim()
-    const emailInput = form.querySelector<HTMLInputElement>('[name="email"]')
-    if (!address || (emailInput && !emailInput.validity.valid)) {
-      setBusy(false)
-      setError("Escribe un correo válido.")
-      emailInput?.focus()
+    const identity = String(username ?? "").trim()
+    if (!identity) {
+      setError("Escribe tu usuario o correo de Zivelo.")
+      form.querySelector<HTMLInputElement>('[name="username"]')?.focus()
       return
     }
-    try { signedIn(await api<Session>("session", "POST", { email: address, password })) }
+    setBusy(true)
+    const account = identity.includes("@") ? { email: identity } : { username: identity }
+    try { signedIn(await api<Session>("session", "POST", { ...account, password })) }
     catch (error) { setError(errorText(error)) }
     finally { setBusy(false) }
   }
   return <AuthCard title="Iniciar sesión">
     <form noValidate className="mt-5 space-y-4" onSubmit={login}>
-      {profilesLoaded && !profiles.length ? <Field className="gap-1.5">
-        <FieldLabel htmlFor="login-email">Correo</FieldLabel>
-        <Input id="login-email" name="email" type="email" value={email} onChange={event => setEmail(event.currentTarget.value)}
-          required maxLength={254} autoComplete="username" />
-      </Field> : <div className="space-y-1.5 text-sm font-medium">
-        <span id="login-profile">Perfil</span>
-        <Select value={email} onValueChange={setEmail} disabled={busy || !profiles.length}>
-          <SelectTrigger aria-labelledby="login-profile" className="min-h-12 w-full"><SelectValue placeholder="Cargando perfiles…" /></SelectTrigger>
-          <SelectContent>{profiles.map(profile => <SelectItem key={profile.owner} value={profile.email}>
-            <span className="flex flex-col items-start"><span>{profile.name}</span><span className="text-xs font-normal text-muted-foreground">{profile.email}</span></span>
-          </SelectItem>)}</SelectContent>
-        </Select>
-      </div>}
+      <Field className="gap-1.5">
+        <FieldLabel htmlFor="login-username">Usuario o correo de Zivelo</FieldLabel>
+        <Input id="login-username" name="username" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} required maxLength={254} />
+      </Field>
       <PasswordField label="Contraseña" name="password" autoComplete="current-password"
-        disabled={!profilesLoaded} error={passwordError} onChange={() => setPasswordError("")} />
+        error={passwordError} onChange={() => setPasswordError("")} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!profilesLoaded && error
-        ? <Button type="button" variant="outline" className="w-full" onClick={() => { setError(""); setReload(value => value + 1) }}>Reintentar</Button>
-        : <Button className="w-full" disabled={busy || !email}>{busy ? "Entrando…" : "Entrar"}</Button>}
+      <Button className="w-full" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</Button>
     </form>
   </AuthCard>
 }

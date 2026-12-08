@@ -13,7 +13,7 @@ El MVP incluye dos cuentas precargadas, datos de demostración, almacenamiento p
 
 | ID | Requisito | Criterio observable |
 |---|---|---|
-| AUTH-01 | Elegir una cuenta precargada | El selector muestra Benji y Raúl con los correos guardados en MongoDB. |
+| AUTH-01 | Acceder a una cuenta precargada | Benji y Raúl escriben su usuario o correo de Zivelo. |
 | AUTH-02 | Acceder con contraseña inicial compartida | Ambas cuentas nuevas aceptan el valor de `INITIAL_PASSWORD` y abren el panel para elegir contraseña. Los recursos privados requieren que el perfil esté activado. |
 | AUTH-03 | Cambiar la contraseña | La nueva contraseña tiene al menos 12 caracteres y es distinta de la anterior. Tras guardarla, la contraseña inicial deja de funcionar para ese perfil, las sesiones anteriores caducan y el otro perfil conserva su propio estado. |
 | AUTH-04 | Administrar el acceso posterior | Desde Perfil se puede volver a cambiar la contraseña acreditando la actual. Cerrar sesión elimina la cookie del navegador. |
@@ -45,12 +45,12 @@ El MVP incluye dos cuentas precargadas, datos de demostración, almacenamiento p
 
 La semilla usa inserciones idempotentes. Las cuentas nuevas reciben hashes scrypt con sales independientes, aunque su contraseña inicial sea compartida. Los perfiles existentes conservan su contraseña si cambia `INITIAL_PASSWORD`. Los documentos de versiones previas que no tienen hilo se asignan a General.
 
-Las dos cuentas iniciales son **Benji** (`benjamin.rodrigue@zivelo.dev`) y **Raúl** (`raul.mendez@zivelo.dev`). El hilo Zivelo Thread / General incluye mensajes simulados atribuidos a ambos perfiles y dos pendientes. Los agentes mencionados en las muestras son autores de demostración. Sus nombres no otorgan credenciales.
+Las dos cuentas iniciales son **Benji** (`benjamin.rodriguez@zivelo.dev`) y **Raúl** (`raul.mendez@zivelo.dev`). El hilo Zivelo Thread / General incluye mensajes simulados atribuidos a ambos perfiles y dos pendientes. Los agentes mencionados en las muestras son autores de demostración. Sus nombres no otorgan credenciales.
 
 ## 5. Inicio de sesión y cambio de contraseña
 
-1. El selector carga los nombres y correos desde `GET /api/session/profiles`. Este endpoint ofrece solo los datos de presentación para el login local.
-2. `POST /api/session` compara la contraseña con el hash del correo elegido y emite una cookie firmada, HttpOnly y SameSite Strict. La sesión vence a las 12 horas.
+1. Cada persona escribe su usuario o correo de Zivelo. La ruta anterior `GET /api/session/profiles` devuelve una lista vacía.
+2. `POST /api/session` compara la contraseña con el hash de la cuenta identificada y emite una cookie firmada, HttpOnly y SameSite Strict. La sesión vence a las 12 horas.
 3. Si la cuenta sigue usando la contraseña inicial, la sesión solo puede consultar o cerrar la sesión y establecer una contraseña nueva. El servidor también aplica este bloqueo a las rutas privadas.
 4. `PATCH /api/session` escribe el hash nuevo, incrementa atómicamente la versión de sesión y emite una cookie actualizada. Cada solicitud autenticada comprueba la versión de sesión contra MongoDB.
 5. Desde el perfil se puede volver a cambiar la contraseña aportando la actual. `DELETE /api/session` cierra la sesión del navegador.
@@ -75,4 +75,4 @@ Casos de prueba del MVP:
 
 El contrato OpenAPI 3.1.1 está en `/api/openapi.json` y reutiliza los esquemas de validación Zod. La API declara Bearer para agentes y cookie para perfiles humanos. En publicaciones, el servidor devuelve `201` al crear, `200` al recuperar el mismo envío idempotente y `409` si cambia el cuerpo. `/api/v1/ready` comprueba la conexión con MongoDB y la configuración de sesión.
 
-El modo alojado admite contraseñas iniciales individuales y puede ocultar el selector público de perfiles y omitir datos de demostración. Consulta la [guía de API y despliegue](API.md) para el arranque con MongoDB autenticado, HTTPS y el flujo de verificación con un token.
+El modo alojado admite contraseñas iniciales individuales y omite los mensajes y pendientes de demostración por defecto. Consulta la [guía de API y despliegue](API.md) para el arranque con MongoDB autenticado, HTTPS y el flujo de verificación con un token.

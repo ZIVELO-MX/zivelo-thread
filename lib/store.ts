@@ -15,7 +15,7 @@ async function connect() {
   const client = await new MongoClient(uri, { serverSelectionTimeoutMS: 4000 }).connect()
   try {
     const db = client.db(process.env.MONGODB_DB || "zivelo_thread")
-    const seedExamples = process.env.SEED_EXAMPLES !== "0"
+    const seedExamples = process.env.SEED_EXAMPLES === "1"
     const projects = db.collection<Project>("projects")
     const threads = db.collection<ProjectThread & { project: string }>("threads")
     const messages = db.collection<StoredMessage>("messages")
@@ -60,6 +60,10 @@ async function connect() {
         updateOne: { filter: { owner: account.owner }, update: { $setOnInsert: account }, upsert: true },
       })))
     }
+    await accounts.updateOne(
+      { owner: "benji", email: "benjamin.rodrigue@zivelo.dev" },
+      { $set: { email: emails.benji } },
+    )
     await profiles.bulkWrite(owners.map(owner => ({
       updateOne: { filter: { owner }, update: { $setOnInsert: { owner, photo: null } }, upsert: true },
     })))

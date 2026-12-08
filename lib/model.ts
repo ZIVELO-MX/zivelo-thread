@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 export const people = { benji: "Benji", raul: "Raúl" } as const
-export const emails = { benji: "benjamin.rodrigue@zivelo.dev", raul: "raul.mendez@zivelo.dev" } as const
+export const emails = { benji: "benjamin.rodriguez@zivelo.dev", raul: "raul.mendez@zivelo.dev" } as const
 export type Person = keyof typeof people
 export const person = z.enum(["benji", "raul"])
 export const projectId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64)
@@ -15,10 +15,17 @@ export const kodaOrange = "#ff6b35"
 export const githubRepo = https.regex(/^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i,
   "Usa una URL de repositorio de github.com").transform(url => url.replace(/\/$|\.git\/?$/i, ""))
 
-export const passwordLoginInput = z.object({
-  email: z.email().max(254).transform(email => email.toLowerCase()),
-  password: z.string().min(1).max(512),
-})
+const loginPassword = z.string().min(1).max(512)
+export const passwordLoginInput = z.union([
+  z.object({
+    username: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:\.[a-z0-9]+)+$/).max(100),
+    password: loginPassword,
+  }),
+  z.object({
+    email: z.email().max(254).toLowerCase(),
+    password: loginPassword,
+  }),
+])
 export const passwordChangeInput = z.object({
   currentPassword: z.string().max(512).optional(),
   newPassword: z.string().min(12).max(512),

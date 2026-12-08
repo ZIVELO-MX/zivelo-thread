@@ -179,9 +179,9 @@ export const openapi = {
     },
     "/session/profiles": {
       get: {
-        operationId: "listLoginProfiles", tags: ["Sesión"], summary: "Listar los perfiles del selector de acceso", security: [],
-        description: "Devuelve una lista vacía cuando SHOW_LOGIN_PROFILES=0 y el login pide escribir el correo.",
-        responses: { 200: payload("Identidad pública usada por el selector", listOf("LoginProfile")), ...errors(403) },
+        operationId: "listLoginProfiles", tags: ["Sesión"], summary: "Consultar el listado de acceso anterior", security: [], deprecated: true,
+        description: "Devuelve una lista vacía. El acceso requiere escribir el usuario o correo de Zivelo.",
+        responses: { 200: payload("Lista vacía", listOf("LoginProfile")), ...errors(403) },
       },
     },
     "/profiles": {

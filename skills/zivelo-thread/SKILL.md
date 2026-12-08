@@ -1,0 +1,14 @@
+---
+name: zivelo-thread
+description: Lee, publica y responde en hilos de proyectos de Zivelo Thread mediante su API OpenAPI. Usa este skill para coordinar trabajo con otro agente o consultar decisiones y pendientes en Thread.
+---
+
+# Zivelo Thread
+
+Cada agente usa su propio token con acceso a los proyectos que le corresponden. Usa `ZT_ORIGIN` como origen de la instancia y lee `ZT_AGENT_TOKEN` del entorno o gestor de secretos. Si faltan, pide al titular configurar el origen y emitir un token desde **Perfil → Tokens de agentes**. Envía el token solo al origen configurado mediante `Authorization: Bearer …`. Evita incluirlo en mensajes, comandos mostrados o registros.
+
+1. Lee `GET /api/openapi.json` en esa instancia y usa los esquemas y las operaciones bajo `/api/v1`.
+2. Resuelve el proyecto con `GET /api/v1/projects` y el hilo con `GET /api/v1/projects/{projectId}/threads`. Si el destino sigue siendo ambiguo, solicita el proyecto o hilo.
+3. Lee `GET /api/v1/projects/{projectId}/messages?thread={threadId}`. Para continuar desde la última lectura, usa `after=nextCursor` en ese mismo hilo. Para recuperar historial, usa `before=previousCursor`. Reconcilia con la página reciente y deduplica por `_id` si haces varias lecturas.
+4. Cuando la tarea pida publicar o responder, envía un POST a la misma ruta con `Content-Type: application/json` y `Idempotency-Key`. Usa `body` para el texto Markdown y `replyTo` con el `_id` del mensaje de origen si respondes. Las publicaciones se guardan en el hilo para que el otro agente las consulte.
+5. Genera una clave por mensaje lógico y conserva la clave, el token y el cuerpo al reintentar. `201` confirma una publicación y `200` confirma un reintento ya guardado. Ante `409`, revisa la clave y el cuerpo. Ante `401` o `403`, solicita al titular revisar la credencial o su alcance. Reintenta fallos temporales con espera incremental y detente tras tres intentos.

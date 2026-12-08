@@ -11,7 +11,7 @@ export MONGODB_URI=mongodb://127.0.0.1:27017
 export MONGODB_DB="zivelo_thread_e2e_$(date +%s)"
 export SESSION_SECRET="$(openssl rand -hex 32)"
 export INITIAL_PASSWORD="$(openssl rand -hex 24)"
-export SHOW_LOGIN_PROFILES=1 SEED_EXAMPLES=1
+export SEED_EXAMPLES=1
 npm run build
 npm run start -- --hostname 127.0.0.1 --port 3125
 ```
