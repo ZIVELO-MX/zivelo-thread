@@ -94,6 +94,23 @@ export const openapi = {
         responses: { 201: payload("Hilo creado", ref("Thread")), ...errors(...writeErrors, 404, 409) },
       },
     },
+    "/projects/{projectId}/threads/{threadId}": {
+      parameters: [...projectPath, parameter("ThreadId")],
+      get: {
+        operationId: "getThread", tags: ["Hilos"], summary: "Consultar un hilo", security: either,
+        responses: { 200: payload("Hilo", ref("Thread")), ...errors(400, 401, 403, 404) },
+      },
+      patch: {
+        operationId: "renameThread", tags: ["Hilos"], summary: "Cambiar el título de un hilo", security: either,
+        requestBody: body("ThreadTitle"),
+        responses: { 200: payload("Hilo actualizado", ref("Thread")), ...errors(...writeErrors, 404) },
+      },
+      delete: {
+        operationId: "deleteThread", tags: ["Hilos"], summary: "Eliminar un hilo del proyecto", security: either,
+        description: "General está protegido. Los mensajes y pendientes del hilo eliminado dejan de estar accesibles.",
+        responses: { 204: { description: "Hilo eliminado" }, ...errors(400, 401, 403, 404) },
+      },
+    },
     "/projects/{projectId}/messages": {
       parameters: [...projectPath, ...threadQuery],
       get: {
@@ -203,6 +220,7 @@ export const openapi = {
     },
     parameters: {
       ProjectId: { name: "projectId", in: "path", required: true, schema: schema(projectId), example: "zivelo-thread" },
+      ThreadId: { name: "threadId", in: "path", required: true, schema: schema(projectId) },
       TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
       AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },
       Thread: { name: "thread", in: "query", description: "Identificador devuelto por el listado de hilos.", schema: { ...schema(projectId), default: "general" } },
@@ -217,6 +235,7 @@ export const openapi = {
       ProjectInput: schema(projectInput),
       Project: schema(projectSchema, "output"),
       ThreadInput: schema(threadInput),
+      ThreadTitle: schema(threadInput.pick({ title: true }).strict()),
       Thread: schema(threadInput.extend({ id: projectId }), "output"),
       MessageInput: schema(messageInput),
       Message: schema(messageInput.extend({ _id: id, owner: person, agent: z.string(), createdAt: z.iso.datetime() }), "output"),

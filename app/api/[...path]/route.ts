@@ -161,7 +161,7 @@ async function route(request: Request, context: Context) {
       const project = requireValue(await db.projects.findOne({ id: key }), 404, "Proyecto no encontrado")
       if (section === "threads" && !item) {
         if (method === "GET") {
-          const items = await db.threads.find({ project: key }, { projection: { _id: 0, project: 0 } }).sort({ title: 1 }).toArray()
+          const items = await db.threads.find({ project: key, deletedAt: { $exists: false } }, { projection: { _id: 0, project: 0 } }).sort({ title: 1 }).toArray()
           return json([general, ...items])
         }
         if (method === "POST") {
@@ -172,10 +172,32 @@ async function route(request: Request, context: Context) {
           return json(thread, 201)
         }
       }
+      if (section === "threads" && item) {
+        const threadId = projectId.parse(item)
+        if (threadId === general.id) {
+          if (method === "GET") return json(general)
+          throw new HttpError(403, "El hilo General no se puede modificar ni eliminar")
+        }
+        const activeThread = { project: key, id: threadId, deletedAt: { $exists: false } }
+        const projection = { _id: 0, project: 0 }
+        if (method === "GET") {
+          return json(requireValue(await db.threads.findOne(activeThread, { projection }), 404, "Hilo no encontrado"))
+        }
+        if (method === "PATCH") {
+          const update = await input(request, threadInput.pick({ title: true }).strict())
+          const updated = await db.threads.findOneAndUpdate(activeThread, { $set: update }, { projection, returnDocument: "after" })
+          return json(requireValue(updated, 404, "Hilo no encontrado"))
+        }
+        if (method === "DELETE") {
+          const result = await db.threads.updateOne(activeThread, { $set: { deletedAt: new Date() } })
+          if (!result.matchedCount) throw new HttpError(404, "Hilo no encontrado")
+          return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+        }
+      }
       const params = new URL(request.url).searchParams
       const thread = projectId.parse(params.get("thread") ?? general.id)
       if (thread !== general.id) {
-        requireValue(await db.threads.findOne({ project: key, id: thread }), 404, "Hilo no encontrado")
+        requireValue(await db.threads.findOne({ project: key, id: thread, deletedAt: { $exists: false } }), 404, "Hilo no encontrado")
       }
       const filter = { project: key, thread }
       if (section === "messages" && !item) {
