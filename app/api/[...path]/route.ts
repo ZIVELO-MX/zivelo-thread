@@ -194,6 +194,12 @@ async function route(request: Request, context: Context) {
           return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
         }
       }
+      if (section === "activity" && !item && method === "GET") {
+        const threads = await db.threads.find({ project: key, deletedAt: { $exists: false } }).project<{ id: string }>({ id: 1 }).toArray()
+        const recent = await db.messages.find({ project: key, thread: { $in: [general.id, ...threads.map(thread => thread.id)] } })
+          .sort({ _id: -1 }).limit(8).toArray()
+        return json(recent.map(message => ({ ...publicMessage(message), thread: message.thread })))
+      }
       const params = new URL(request.url).searchParams
       const thread = projectId.parse(params.get("thread") ?? general.id)
       if (thread !== general.id) {

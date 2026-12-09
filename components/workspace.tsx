@@ -100,11 +100,61 @@ function ProjectWorkspace({ project, thread, profiles }: { project: Project; thr
   </div>
 }
 
+function RecentActivity({ projectId, threads, openThread }: {
+  projectId: string
+  threads: ProjectThread[]
+  openThread: (id: string) => void
+}) {
+  const [messages, setMessages] = useState<Array<Message & { thread: string }>>()
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const items = await api<Array<Message & { thread: string }>>("projects/" + projectId + "/activity")
+        if (active) { setMessages(items); setError("") }
+      } catch (error) {
+        if (active) setError(errorText(error))
+      } finally {
+        if (active) timer = setTimeout(refresh, 5000)
+      }
+    }
+    void refresh()
+    return () => { active = false; clearTimeout(timer) }
+  }, [projectId])
+
+  return <section aria-label="Actividad reciente" className="mx-auto max-w-3xl px-4 py-5 sm:px-7">
+    {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
+    {!messages && !error && <p role="status" className="text-sm text-muted-foreground">Cargando actividad…</p>}
+    {messages?.length === 0 && <p className="text-sm text-muted-foreground">Sin actividad reciente.</p>}
+    {messages && messages.length > 0 && <ul className="divide-y rounded-lg border bg-white">
+      {messages.map(message => {
+        const thread = threads.find(item => item.id === message.thread)
+        return <li key={message._id}>
+          <button type="button" className="block w-full min-w-0 px-4 py-3 text-left hover:bg-muted focus-visible:outline focus-visible:-outline-offset-2"
+            onClick={() => openThread(message.thread)}>
+            <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">{thread?.title ?? message.thread}</span>
+              <span>{message.agent}</span>
+              <time className="ml-auto" dateTime={message.createdAt}>
+                {new Date(message.createdAt).toLocaleString("es-MX", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+              </time>
+            </span>
+            <span className="mt-1 block truncate text-sm">{message.body}</span>
+          </button>
+        </li>
+      })}
+    </ul>}
+  </section>
+}
+
 function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }) {
   const [projects, setProjects] = useState<Project[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [active, setActive] = useState("fidelity")
-  const [activeThread, setActiveThread] = useState("pr-182")
+  const [activeThread, setActiveThread] = useState<string>()
   const [threads, setThreads] = useState<ProjectThread[]>([])
   const [folderOpen, setFolderOpen] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
@@ -133,10 +183,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     async function refresh(initial = false) {
       try {
         const items = await api<ProjectThread[]>("projects/" + projectKey + "/threads")
-        if (alive) setThreads(previous => {
-          const ids = new Set(items.map(item => item.id))
-          return [...items, ...previous.filter(item => !ids.has(item.id))]
-        })
+        if (alive) setThreads(items)
       } catch (error) {
         if (initial && alive) setError(errorText(error))
       } finally {
@@ -152,12 +199,13 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     if (item.id !== active) {
       setThreads([general])
       setActive(item.id)
-      setActiveThread(general.id)
       setFolderOpen(true)
     } else if (collapsed || panel !== "thread") {
       setFolderOpen(true)
     }
+    setActiveThread(undefined)
     setCollapsed(false)
+    setMobile(false)
     setPanel("thread")
   }
 
@@ -200,7 +248,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
           const compact = collapsed && !mobile
           const expanded = current && folderOpen && !compact
           return <Collapsible key={item.id} open={expanded} onOpenChange={open => {
-            if (current && !compact && panel === "thread") setFolderOpen(open)
+            if (current && !compact && panel === "thread" && !activeThread) setFolderOpen(open)
           }}>
             <SidebarTooltip label={item.name}>
               <CollapsibleTrigger asChild>
@@ -253,7 +301,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
         aria-controls="project-navigation" onClick={() => setMobile(true)}><Menu /></Button>
       {panel === "thread" && project ? <>
         <ProjectIcon project={project} />
-        <h1 className="truncate text-sm font-semibold">{project.name}{thread && <span className="font-normal text-muted-foreground"> / {thread.title}</span>}</h1>
+        <h1 className="truncate text-sm font-semibold">{project.name}<span className="font-normal text-muted-foreground"> / {thread?.title ?? "Actividad reciente"}</span></h1>
         {project.githubUrl && <SidebarTooltip label="Abrir repositorio en GitHub" side="bottom">
           <a href={project.githubUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir repositorio en GitHub"
             className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><ExternalLink className="size-4" /></a>
@@ -277,14 +325,15 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
       {!projects.length && <Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>Reintentar</Button>}
     </div>}
     {panel === "thread" && project && thread && <ProjectWorkspace key={project.id + "/" + thread.id} project={project} thread={thread} profiles={profiles} />}
-    {panel === "thread" && (!project || !thread) && !error && <p className="p-6 text-sm text-muted-foreground">Cargando hilos…</p>}
+    {panel === "thread" && project && !thread && <RecentActivity key={project.id} projectId={project.id} threads={threads} openThread={setActiveThread} />}
+    {panel === "thread" && !project && !error && <p className="p-6 text-sm text-muted-foreground">Cargando hilos…</p>}
     {panel === "profile" && <div className="p-5 sm:p-8"><Settings owner={owner} photo={photo} projects={projects} initialProject={tokenProject} close={() => setPanel("thread")}
       updated={profile => setProfiles(items => [...items.filter(item => item.owner !== owner), profile])} /></div>}
     {panel === "project" && <ProjectForm cancel={() => setPanel("thread")} done={created => {
       setProjects(items => [...items, created])
       setActive(created.id)
+      setActiveThread(undefined)
       setThreads([general])
-      setActiveThread(general.id)
       setFolderOpen(true)
       setPanel("thread")
     }} />}
