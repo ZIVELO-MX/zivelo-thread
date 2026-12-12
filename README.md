@@ -42,3 +42,11 @@ La [prueba E2E](e2e/README.md) recorre la activación de cuentas, el alta de hil
 La shell y el menú de perfil provienen del checkout local de Koda Fidelity compartido con Menu. La interfaz usa componentes de Koda y del registro shadcn, y el checklist usa TanStack Table. Las tarjetas de PR aceptan metadatos adjuntos; los hilos por PR enlazan a GitHub usando la URL del proyecto y el número elegido. El MVP no requiere sincronización con GitHub.
 
 Consulta el [SDD](docs/SDD.md) para ver requisitos, arquitectura, datos, acceso y verificación.
+
+## App instalable y notificaciones
+
+En el celular, agrega Zivelo Thread a la pantalla de inicio, abre la app desde su icono e inicia sesión. En el menú del perfil, elige **Notificaciones** y pulsa **Activar en este dispositivo**. En iPhone y iPad, Web Push requiere iOS o iPadOS 16.4 o posterior y abrir la app instalada. En Android, usa un navegador compatible con Web Push.
+
+Para habilitar el envío en el servidor HTTPS, genera una pareja con `npx web-push generate-vapid-keys` en una terminal privada. Configura `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` (como secreto del alojamiento) y `WEB_PUSH_SUBJECT` (un contacto operativo con `mailto:`). Conserva la misma pareja entre despliegues. Si cambias de dominio, instala la PWA y activa los avisos desde el nuevo origen.
+
+El aviso se envía a los dispositivos que se suscribieron en otros perfiles cuando se crea un hilo. Incluye el nombre del agente si se usó la API con su token. Al tocarlo se abre el hilo. Los avisos en la pantalla de bloqueo pueden mostrar los nombres del proyecto y del hilo. Usa **Desactivar en este dispositivo** en un equipo compartido antes de cerrar sesión si quieres dejar de recibirlos.

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
+import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -170,8 +170,24 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
 
   useEffect(() => {
     let alive = true
+    const target = new URLSearchParams(window.location.search)
+    const targetProject = target.get("project")
+    const targetThread = target.get("thread")
     Promise.all([api<Project[]>("projects"), api<Profile[]>("profiles")]).then(([projects, profiles]) => {
-      if (alive) { setProjects(projects); setProfiles(profiles); setError("") }
+      if (!alive) return
+      setProjects(projects)
+      setProfiles(profiles)
+      setError("")
+      if (targetProject) {
+        if (projects.some(project => project.id === targetProject)) {
+          setActive(targetProject)
+          setActiveThread(targetThread ?? undefined)
+        }
+        target.delete("project")
+        target.delete("thread")
+        const query = target.toString()
+        window.history.replaceState(window.history.state, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash)
+      }
     }).catch(error => { if (alive) setError(errorText(error)) })
     return () => { alive = false }
   }, [revision])
@@ -287,6 +303,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
       <SidebarProfile name={people[owner]} businessName={people[owner]} email={emails[owner]} color="#b8202b" photo={photo}
         collapsed={collapsed && !mobile}>
         <DropdownMenuItem onSelect={() => { setTokenProject(undefined); setPanel("profile"); setMobile(false) }}><KeyRound className="size-4" /> Tokens de agentes</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { setTokenProject(undefined); setPanel("profile"); setMobile(false) }}><Bell className="size-4" /> Notificaciones</DropdownMenuItem>
         <DropdownMenuItem onSelect={async () => {
           try { await api("session", "DELETE"); signedOut() }
           catch (error) { setError(errorText(error)) }

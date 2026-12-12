@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { PasswordForm } from "@/components/sign-in"
+import { PushSettings } from "@/components/push-settings"
 import { ProjectIcon } from "@/components/project-icon"
 import { Separator } from "@/components/ui/separator"
 import { api, errorText } from "@/lib/client"
@@ -79,6 +80,8 @@ export function Settings({ owner, photo, projects, initialProject, updated, clos
       <summary className="text-sm font-semibold">Cambiar contraseña</summary>
       <div className="pt-4"><PasswordForm /></div>
     </details>
+    <Separator />
+    <PushSettings />
     <Separator />
     <section className="space-y-4">
       <h2 ref={tokenHeading} tabIndex={-1} className="scroll-mt-20 flex items-center gap-2 rounded-sm text-sm font-semibold"><KeyRound className="size-4 text-primary" /> Tokens de agentes</h2>
