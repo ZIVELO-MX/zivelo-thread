@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react"
+import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Share } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -148,6 +148,47 @@ function RecentActivity({ projectId, threads, openThread }: {
       })}
     </ul>}
   </section>
+}
+
+function ShareThread({ project, thread }: { project: Project; thread: ProjectThread }) {
+  const [status, setStatus] = useState("")
+  const [manualUrl, setManualUrl] = useState("")
+
+  async function share() {
+    const url = new URL("/", window.location.origin)
+    url.search = new URLSearchParams({ project: project.id, thread: thread.id }).toString()
+    const data = { title: project.name + " / " + thread.title, url: url.href }
+    setStatus("")
+    setManualUrl("")
+    if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+      try {
+        await navigator.share(data)
+        return
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(data.url)
+      setStatus("Enlace copiado")
+    } catch {
+      setManualUrl(data.url)
+    }
+  }
+
+  return <div className="relative">
+    <SidebarTooltip label="Compartir hilo" side="bottom">
+      <Button type="button" variant="ghost" size="sm" aria-label="Compartir hilo" onClick={share}>
+        <Share /><span className="hidden xl:inline">Compartir</span>
+      </Button>
+    </SidebarTooltip>
+    <span role="status" className={status ? "absolute right-0 top-full z-20 mt-1 whitespace-nowrap rounded-md border bg-white px-2 py-1 text-xs shadow-sm" : "sr-only"}>{status}</span>
+    {manualUrl && <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border bg-white p-2 shadow-sm">
+      <label className="block text-xs font-medium" htmlFor="thread-share-url">Copia el enlace del hilo</label>
+      <input id="thread-share-url" className="mt-1 w-full rounded border px-1 text-xs" readOnly value={manualUrl} onFocus={event => event.currentTarget.select()} />
+      <button type="button" className="mt-1 text-xs underline" onClick={() => setManualUrl("")}>Cerrar</button>
+    </div>}
+  </div>
 }
 
 function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }) {
@@ -327,6 +368,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
           className="shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent">PR #{thread.pr}</a>}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           <span className="hidden text-xs text-muted-foreground md:inline">Solo lectura</span>
+          {thread && <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />}
           {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
             setTokenProject(project.id)
             setPanel("profile")
