@@ -1,7 +1,9 @@
+import { after } from "next/server"
 import { MongoServerError, ObjectId } from "mongodb"
 import { z } from "zod"
 import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, type Message } from "@/lib/model"
 import { digest, hashPassword, human, newToken, sessionCookie, signingSecret, validPassword } from "@/lib/auth"
+import { notifyNewThread, pushConfig, pushInput } from "@/lib/push"
 import { store, type StoredMessage } from "@/lib/store"
 
 export const runtime = "nodejs"
@@ -115,6 +117,32 @@ async function route(request: Request, context: Context) {
     : null
   const owner = agent ? null : account?.owner ?? null
 
+  if (resource === "push" && path.length === 1) {
+    const profile = requireValue(owner, 403, "Solo perfiles humanos")
+    if (method === "GET") return json({ publicKey: pushConfig()?.publicKey ?? null })
+    if (method === "POST" || method === "PATCH" || method === "DELETE") {
+      const subscription = await input(request, pushInput)
+      const proof = {
+        endpoint: subscription.endpoint,
+        "keys.auth": subscription.keys.auth,
+        "keys.p256dh": subscription.keys.p256dh,
+      }
+      if (method === "PATCH") {
+        const match = await db.subscriptions.findOne({ ...proof, owner: profile }, { projection: { _id: 1 } })
+        return json({ enabled: Boolean(match) })
+      }
+      if (method === "DELETE") {
+        await db.subscriptions.deleteOne({ ...proof, owner: profile })
+        return json({})
+      }
+      if (!pushConfig()) throw new HttpError(503, "Las notificaciones push todavía no están configuradas")
+      await db.subscriptions.updateOne(
+        proof, { $set: { ...subscription, owner: profile, updatedAt: new Date() } }, { upsert: true },
+      )
+      return json({})
+    }
+  }
+
   if (resource === "profiles" && path.length === 1) {
     requireValue(owner, 403, "Solo perfiles humanos")
     if (method === "GET") return json(await db.profiles.find({}, { projection: { _id: 0 } }).toArray())
@@ -169,6 +197,13 @@ async function route(request: Request, context: Context) {
           if (values.pr && !project.githubUrl) throw new HttpError(400, "El proyecto necesita una URL de GitHub para vincular un PR")
           const thread = { ...values, id: values.pr ? "pr-" + values.pr : "tema-" + new ObjectId().toHexString() }
           await db.threads.insertOne({ project: key, ...thread })
+          const creator = agent?.owner ?? owner
+          if (creator && pushConfig()) {
+            after(() => notifyNewThread({
+              owner: creator, agent: agent?.name, projectId: project.id, projectName: project.name,
+              threadId: thread.id, title: thread.title,
+            }).catch(() => console.error("No se pudo procesar la notificación de hilo")))
+          }
           return json(thread, 201)
         }
       }

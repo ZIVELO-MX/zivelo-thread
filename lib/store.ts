@@ -8,6 +8,8 @@ type StoredAgent = Omit<Agent, "_id"> & { _id: ObjectId; owner: Person; digest: 
 export type StoredMessage = Omit<Message, "_id"> & { _id: ObjectId; project: string; thread?: string; agentId: ObjectId; requestKey?: string }
 export type StoredTask = Omit<Task, "_id"> & { _id: ObjectId; project: string; thread?: string }
 
+type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string }; owner: Person; updatedAt: Date }
+
 export type Account = LoginProfile & { passwordHash: string; needsPassword: boolean; sessionVersion: number }
 
 async function connect() {
@@ -23,7 +25,9 @@ async function connect() {
     const agents = db.collection<StoredAgent>("agents")
     const accounts = db.collection<Account>("accounts")
     const profiles = db.collection<Profile>("profiles")
+    const subscriptions = db.collection<StoredSubscription>("push_subscriptions")
     await Promise.all([
+      subscriptions.createIndex({ endpoint: 1 }, { unique: true }),
       projects.createIndex({ id: 1 }, { unique: true }),
       threads.createIndex({ project: 1, id: 1 }, { unique: true }),
       messages.createIndex({ project: 1, thread: 1, _id: 1 }),
@@ -97,7 +101,7 @@ async function connect() {
         }))),
       ])
     }
-    return { projects, threads, messages, tasks, agents, profiles, accounts, ping: () => db.command({ ping: 1 }) }
+    return { projects, threads, messages, tasks, agents, profiles, accounts, subscriptions, ping: () => db.command({ ping: 1 }) }
   } catch (error) {
     await client.close()
     throw error
