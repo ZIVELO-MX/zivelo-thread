@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Share } from "lucide-react"
+import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -179,7 +179,7 @@ function ShareThread({ project, thread }: { project: Project; thread: ProjectThr
   return <div className="relative">
     <SidebarTooltip label="Compartir hilo" side="bottom">
       <Button type="button" variant="ghost" size="sm" aria-label="Compartir hilo" onClick={share}>
-        <Share /><span className="hidden xl:inline">Compartir</span>
+        <Share /><span className="lg:hidden xl:inline">Compartir</span>
       </Button>
     </SidebarTooltip>
     <span role="status" className={status ? "absolute right-0 top-full z-20 mt-1 whitespace-nowrap rounded-md border bg-white px-2 py-1 text-xs shadow-sm" : "sr-only"}>{status}</span>
@@ -262,14 +262,13 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     }
     setActiveThread(undefined)
     setCollapsed(false)
-    setMobile(false)
     setPanel("thread")
   }
 
   const sidebar = <aside id="project-navigation" className={cn(
     "z-20 flex shrink-0 flex-col border-r bg-white motion-safe:transition-[width] motion-safe:duration-200 lg:sticky lg:top-0 lg:h-dvh",
     collapsed ? "lg:w-16" : "lg:w-64",
-    mobile ? "fixed inset-y-0 left-0 w-64 max-w-[calc(100vw-2rem)] shadow-lg sidebar-mobile-entry lg:shadow-none" : "hidden lg:flex",
+    mobile ? "max-lg:fixed max-lg:inset-0 max-lg:w-full max-lg:border-0 max-lg:pb-[env(safe-area-inset-bottom)] max-lg:sidebar-mobile-entry" : "hidden lg:flex",
   )}>
     <div className={cn("flex h-14 shrink-0 items-center gap-2 px-3",
       collapsed && !mobile ? "justify-center px-1" : "justify-between")}>
@@ -286,17 +285,17 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
         <SidebarTooltip label={mobile ? "Cerrar proyectos" : "Colapsar navegación"}>
           <Button type="button" variant="ghost" size="icon" aria-label={mobile ? "Cerrar proyectos" : "Colapsar navegación"}
             aria-expanded aria-controls="project-navigation" onClick={() => mobile ? setMobile(false) : setCollapsed(true)}>
-            <PanelLeftClose />
+            {mobile ? <X /> : <PanelLeftClose />}
           </Button>
         </SidebarTooltip>
       </>}
     </div>
     <Separator />
-    <nav className="flex-1 overflow-y-auto px-2 py-4" aria-label="Proyectos">
+    <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4" aria-label="Proyectos">
       <div className={cn("mb-2 flex items-center justify-between px-2", collapsed && "lg:justify-center lg:px-0")}>
         <span className={cn("text-xs font-medium text-muted-foreground", collapsed && "lg:hidden")}>Proyectos</span>
         <SidebarTooltip label="Nuevo proyecto">
-          <Button variant="ghost" size="icon" className="size-7" aria-label="Nuevo proyecto" onClick={() => { setPanel("project"); setMobile(false) }}><Plus /></Button>
+          <Button variant="ghost" size="icon" className="hidden size-7 lg:inline-flex" aria-label="Nuevo proyecto" onClick={() => { setPanel("project"); setMobile(false) }}><Plus /></Button>
         </SidebarTooltip>
       </div>
       <div className="space-y-3">
@@ -305,7 +304,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
           const compact = collapsed && !mobile
           const expanded = current && folderOpen && !compact
           return <Collapsible key={item.id} open={expanded} onOpenChange={open => {
-            if (current && !compact && panel === "thread" && !activeThread) setFolderOpen(open)
+            if (current && !compact && (mobile || (panel === "thread" && !activeThread))) setFolderOpen(open)
           }}>
             <SidebarTooltip label={item.name}>
               <CollapsibleTrigger asChild>
@@ -353,30 +352,32 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     </div>
   </aside>
 
-  return <DashboardShell sidebar={<>{mobile && <button type="button" aria-label="Cerrar navegación" className="fixed inset-0 z-10 bg-black/30 motion-safe:animate-[sidebar-scrim-in_180ms_ease-out] lg:hidden" onClick={() => setMobile(false)} />}{sidebar}</>}
+  return <DashboardShell sidebar={sidebar} mobileNavigationOpen={mobile}
     header={<header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-white px-4 sm:px-6">
       <Button className="lg:hidden" variant="ghost" size="icon" aria-label="Abrir proyectos" aria-expanded={mobile}
         aria-controls="project-navigation" onClick={() => setMobile(true)}><Menu /></Button>
       {panel === "thread" && project ? <>
-        <ProjectIcon project={project} />
-        <h1 className="truncate text-sm font-semibold">{project.name}<span className="font-normal text-muted-foreground"> / {thread?.title ?? "Actividad reciente"}</span></h1>
+        <span className="hidden lg:inline-flex"><ProjectIcon project={project} /></span>
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{project.name}<span className="font-normal text-muted-foreground"> / {thread?.title ?? "Actividad reciente"}</span></h1>
         {project.githubUrl && <SidebarTooltip label="Abrir repositorio en GitHub" side="bottom">
           <a href={project.githubUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir repositorio en GitHub"
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"><ExternalLink className="size-4" /></a>
+            className="hidden rounded-md p-1.5 text-muted-foreground hover:bg-muted lg:inline-flex"><ExternalLink className="size-4" /></a>
         </SidebarTooltip>}
         {project.githubUrl && thread?.pr && <a href={project.githubUrl + "/pull/" + thread.pr} target="_blank" rel="noopener noreferrer"
-          className="shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent">PR #{thread.pr}</a>}
+          className="hidden shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent lg:inline-flex">PR #{thread.pr}</a>}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          <span className="hidden text-xs text-muted-foreground md:inline">Solo lectura</span>
           {thread && <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />}
-          {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
-            setTokenProject(project.id)
-            setPanel("profile")
-          }} />}
-          <SidebarTooltip label={"Nuevo hilo en " + project.name} side="bottom">
-            <Button type="button" variant="ghost" size="sm" aria-label={"Nuevo hilo en " + project.name}
-              onClick={() => { setPanel("new-thread"); setMobile(false) }}><Plus /><span className="hidden sm:inline">Nuevo hilo</span></Button>
-          </SidebarTooltip>
+          <div className="hidden items-center gap-3 lg:flex">
+            <span className="text-xs text-muted-foreground">Solo lectura</span>
+            {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
+              setTokenProject(project.id)
+              setPanel("profile")
+            }} />}
+            <SidebarTooltip label={"Nuevo hilo en " + project.name} side="bottom">
+              <Button type="button" variant="ghost" size="sm" aria-label={"Nuevo hilo en " + project.name}
+                onClick={() => { setPanel("new-thread"); setMobile(false) }}><Plus />Nuevo hilo</Button>
+            </SidebarTooltip>
+          </div>
         </div>
       </> : <span className="text-sm font-semibold">Zivelo Thread</span>}
     </header>} mainClassName="min-w-0 p-0!">
