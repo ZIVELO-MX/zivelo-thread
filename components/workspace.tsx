@@ -1,9 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Bell, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Share, X } from "lucide-react"
+import { Bell, Check, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -19,12 +20,16 @@ import { TaskTable } from "@/components/task-table"
 import { ThreadApi } from "@/components/thread-api"
 import { Thread } from "@/components/thread"
 import { api, errorText } from "@/lib/client"
-import { emails, general, people, type Message, type Person, type Profile, type Project, type ProjectThread, type Session, type Task } from "@/lib/model"
+import { emails, general, people, type Message, type Person, type Profile, type Project, type ProjectThread, type Session, type Task, type ThreadWithState } from "@/lib/model"
 import { cn } from "@/lib/utils"
 
 type MessagePage = { messages: Message[]; hasMore: boolean; nextCursor?: string; previousCursor?: string }
 
-function ProjectWorkspace({ project, thread, profiles }: { project: Project; thread: ProjectThread; profiles: Profile[] }) {
+function ProjectWorkspace({ project, thread, profiles }: {
+  project: Project
+  thread: ProjectThread & Partial<ThreadWithState>
+  profiles: Profile[]
+}) {
   const [messages, setMessages] = useState<Message[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
   const [older, setOlder] = useState(false)
@@ -90,6 +95,29 @@ function ProjectWorkspace({ project, thread, profiles }: { project: Project; thr
   }
   return <div className="grid min-h-full items-start lg:grid-cols-[minmax(0,1fr)_18rem]">
     <section aria-label="Hilo del proyecto" className="min-w-0 px-4 py-5 sm:px-7">
+      {(thread.pinned || Boolean(thread.readBy?.length)) && (
+        <div className="mb-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          {thread.pinned && <span className="inline-flex items-center gap-1.5"><Pin className="size-3.5" aria-hidden="true" />Fijado</span>}
+          {!!thread.readBy?.length && (
+            <div className="inline-flex items-center gap-2">
+              <span>Hilo leído por</span>
+              <ul className="flex -space-x-1.5" aria-label="Perfiles que leyeron el hilo">
+                {thread.readBy.map(reader => {
+                  const name = people[reader]
+                  const photo = profiles.find(profile => profile.owner === reader)?.photo
+                  return <li key={reader} title={name}>
+                    <span className="sr-only">{name}</span>
+                    <Avatar className="size-6 ring-2 ring-background" aria-hidden="true">
+                      {photo && <AvatarImage src={photo} alt="" className="object-cover" />}
+                      <AvatarFallback className="text-[10px] font-medium">{name[0]}</AvatarFallback>
+                    </Avatar>
+                  </li>
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {(connectionError || actionError) && <p role="alert" className="mb-5 rounded-lg border bg-accent p-3 text-sm text-destructive">{actionError || connectionError}</p>}
       {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={loadOlder} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
       {loaded ? <Thread messages={messages} profiles={profiles} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
@@ -196,7 +224,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [active, setActive] = useState("fidelity")
   const [activeThread, setActiveThread] = useState<string>()
-  const [threads, setThreads] = useState<ProjectThread[]>([])
+  const [threads, setThreads] = useState<(ProjectThread & Partial<ThreadWithState>)[]>([])
   const [folderOpen, setFolderOpen] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
@@ -204,8 +232,10 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [error, setError] = useState("")
   const [tokenProject, setTokenProject] = useState<string>()
   const [revision, setRevision] = useState(0)
+  const [threadRevision, setThreadRevision] = useState(0)
+  const [savingThread, setSavingThread] = useState(false)
   const project = projects.find(item => item.id === active) ?? projects[0]
-  const thread = threads.find(item => item.id === activeThread) ?? (activeThread === general.id ? general : undefined)
+  const thread = threads.find(item => item.id === activeThread)
   const projectKey = project?.id
   const photo = profiles.find(profile => profile.owner === owner)?.photo || null
 
@@ -239,7 +269,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     let timer: ReturnType<typeof setTimeout>
     async function refresh(initial = false) {
       try {
-        const items = await api<ProjectThread[]>("projects/" + projectKey + "/threads")
+        const items = await api<ThreadWithState[]>("projects/" + projectKey + "/threads")
         if (alive) setThreads(items)
       } catch (error) {
         if (initial && alive) setError(errorText(error))
@@ -249,7 +279,21 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     }
     void refresh(true)
     return () => { alive = false; clearTimeout(timer) }
-  }, [projectKey])
+  }, [projectKey, threadRevision])
+
+  async function updateThreadState(patch: { readThrough?: string; pinned?: boolean }) {
+    if (!project || !thread) return
+    setSavingThread(true)
+    setError("")
+    try {
+      await api("projects/" + project.id + "/thread-state/" + thread.id, "PATCH", patch)
+      setThreadRevision(value => value + 1)
+    } catch (error) {
+      setError(errorText(error))
+    } finally {
+      setSavingThread(false)
+    }
+  }
 
   function selectFolder(item: Project) {
     setError("")
@@ -328,7 +372,10 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
                         className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors aria-[current=page]:bg-[#f1f0f0] aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
                         onClick={() => { setActiveThread(channel.id); setPanel("thread"); setMobile(false); setError("") }}>
                         {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
-                        <span className="truncate">{label}</span>
+                        <span className={cn("truncate", channel.unread && "font-semibold text-foreground")}>{label}</span>
+                        {channel.unread && <span className="size-1.5 shrink-0 rounded-full bg-primary"><span className="sr-only">Sin leer</span></span>}
+                        {channel.pinned && <><Pin className="ml-auto size-3 shrink-0 text-primary" aria-hidden="true" /><span className="sr-only">Fijado</span></>}
+                        {channel.lastActivityAt && !channel.unread && <Check className="size-3 shrink-0" aria-label="Leído" />}
                       </button>
                     </SidebarTooltip>
                   </li>
@@ -366,9 +413,16 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
         {project.githubUrl && thread?.pr && <a href={project.githubUrl + "/pull/" + thread.pr} target="_blank" rel="noopener noreferrer"
           className="hidden shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent lg:inline-flex">PR #{thread.pr}</a>}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+          {thread?.unread && thread.lastActivityAt && <SidebarTooltip label="Marcar como leído" side="bottom">
+            <Button type="button" variant="ghost" size="icon" disabled={savingThread}
+              aria-label="Marcar como leído" onClick={() => void updateThreadState({ readThrough: thread.lastActivityAt ?? undefined })}><Check /></Button>
+          </SidebarTooltip>}
+          {thread && thread.pinned !== undefined && <SidebarTooltip label={thread.pinned ? "Desfijar hilo" : "Fijar hilo"} side="bottom">
+            <Button type="button" variant="ghost" size="icon" disabled={savingThread} aria-label="Fijar hilo"
+              aria-pressed={thread.pinned} onClick={() => void updateThreadState({ pinned: !thread.pinned })}><Pin className={cn(thread.pinned && "fill-current")} /></Button>
+          </SidebarTooltip>}
           {thread && <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />}
           <div className="hidden items-center gap-3 lg:flex">
-            <span className="text-xs text-muted-foreground">Solo lectura</span>
             {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
               setTokenProject(project.id)
               setPanel("profile")

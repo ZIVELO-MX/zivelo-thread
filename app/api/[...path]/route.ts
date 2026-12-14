@@ -1,7 +1,7 @@
 import { after } from "next/server"
 import { MongoServerError, ObjectId } from "mongodb"
 import { z } from "zod"
-import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, type Message } from "@/lib/model"
+import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, people, photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, threadReadCutoff, threadStatePatch, type Message, type Person } from "@/lib/model"
 import { digest, hashPassword, human, newToken, sessionCookie, signingSecret, validPassword } from "@/lib/auth"
 import { notifyNewThread, pushConfig, pushInput } from "@/lib/push"
 import { store, type StoredMessage } from "@/lib/store"
@@ -187,11 +187,74 @@ async function route(request: Request, context: Context) {
       projectId.parse(key)
       if (agent && !agent.projects.includes(key)) throw new HttpError(403, "El token no tiene acceso al proyecto")
       const project = requireValue(await db.projects.findOne({ id: key }), 404, "Proyecto no encontrado")
-      if (section === "threads" && !item) {
-        if (method === "GET") {
-          const items = await db.threads.find({ project: key, deletedAt: { $exists: false } }, { projection: { _id: 0, project: 0 } }).sort({ title: 1 }).toArray()
-          return json([general, ...items])
+      if ((section === "threads" && method === "GET") || (section === "thread-state" && method === "PATCH")) {
+        const profile = requireValue(agent?.owner ?? owner, 403, "Perfil no disponible")
+        const params = new URL(request.url).searchParams
+        const flags = z.enum(["true", "false"]).optional()
+        const unread = flags.parse(params.get("unread") ?? undefined)
+        const pinned = flags.parse(params.get("pinned") ?? undefined)
+        const threadId = item ? projectId.parse(item) : undefined
+        const threadFilter = { project: key, deletedAt: { $exists: false }, ...(threadId && { id: threadId }) }
+        const named = threadId === general.id ? [] : await db.threads.find(threadFilter, {
+          projection: { project: 0 },
+        }).sort({ title: 1 }).toArray()
+        const threads = [
+          ...(!threadId || threadId === general.id ? [{ ...general, _id: null }] : []),
+          ...named,
+        ]
+        if (threadId && !threads.length) throw new HttpError(404, "Hilo no encontrado")
+        const stateFilter = { owner: profile, project: key }
+        if (section === "thread-state" && method === "PATCH") {
+          if (threadId) {
+            const { readThrough, pinned } = await input(request, threadStatePatch)
+            if (readThrough && new Date(readThrough) > new Date()) throw new HttpError(400, "La fecha de lectura no puede ser futura")
+            await db.threadStates.updateOne({ ...stateFilter, thread: threadId }, {
+              ...(readThrough && { $max: { readThrough: new Date(readThrough) } }),
+              ...(pinned !== undefined && { $set: { pinned } }),
+            }, { upsert: true })
+          } else {
+            const { before } = await input(request, threadReadCutoff)
+            if (new Date(before) > new Date()) throw new HttpError(400, "El corte no puede ser futuro")
+            await db.threadStates.updateOne({ ...stateFilter, thread: "" }, {
+              $max: { readBefore: new Date(before) },
+            }, { upsert: true })
+          }
         }
+        const ids = threads.map(thread => thread.id)
+        const [states, latest] = await Promise.all([
+          db.threadStates.find({ project: key, thread: { $in: ["", ...ids] } }).toArray(),
+          db.messages.aggregate<{ _id: string; createdAt: Date }>([
+            { $match: { project: key, thread: { $in: ids } } },
+            { $group: { _id: "$thread", createdAt: { $max: { $toDate: "$createdAt" } } } },
+          ]).toArray(),
+        ])
+        const stateByProfileAndThread = new Map(states.map(state => [state.owner + ":" + state.thread, state]))
+        const messageByThread = new Map(latest.map(message => [message._id, message.createdAt.getTime()]))
+        const readers = Object.keys(people) as Person[]
+        const items = threads.map(({ _id, ...thread }) => {
+          const activity = Math.max(_id?.getTimestamp().getTime() ?? -Infinity, messageByThread.get(thread.id) ?? -Infinity)
+          const hasActivity = Number.isFinite(activity)
+          const readBy = hasActivity ? readers.filter(reader => {
+            const readBefore = stateByProfileAndThread.get(reader + ":")?.readBefore?.getTime() ?? -Infinity
+            const readThrough = stateByProfileAndThread.get(reader + ":" + thread.id)?.readThrough?.getTime() ?? -Infinity
+            return activity < readBefore || activity <= readThrough
+          }) : []
+          return {
+            ...thread,
+            readBy,
+            lastActivityAt: Number.isFinite(activity) ? new Date(activity).toISOString() : null,
+            unread: hasActivity && !readBy.includes(profile),
+            pinned: stateByProfileAndThread.get(profile + ":" + thread.id)?.pinned ?? false,
+          }
+        })
+        if (threadId) return json(items[0])
+        return json(items.filter(thread =>
+          (unread === undefined || thread.unread === (unread === "true")) &&
+          (pinned === undefined || thread.pinned === (pinned === "true")) &&
+          (method !== "PATCH" || thread.unread),
+        ).sort((a, b) => Number(b.pinned) - Number(a.pinned)))
+      }
+      if (section === "threads" && !item) {
         if (method === "POST") {
           const values = await input(request, threadInput)
           if (values.pr && !project.githubUrl) throw new HttpError(400, "El proyecto necesita una URL de GitHub para vincular un PR")
@@ -209,15 +272,9 @@ async function route(request: Request, context: Context) {
       }
       if (section === "threads" && item) {
         const threadId = projectId.parse(item)
-        if (threadId === general.id) {
-          if (method === "GET") return json(general)
-          throw new HttpError(403, "El hilo General no se puede modificar ni eliminar")
-        }
+        if (threadId === general.id) throw new HttpError(403, "El hilo General no se puede modificar ni eliminar")
         const activeThread = { project: key, id: threadId, deletedAt: { $exists: false } }
         const projection = { _id: 0, project: 0 }
-        if (method === "GET") {
-          return json(requireValue(await db.threads.findOne(activeThread, { projection }), 404, "Hilo no encontrado"))
-        }
         if (method === "PATCH") {
           const update = await input(request, threadInput.pick({ title: true }).strict())
           const updated = await db.threads.findOneAndUpdate(activeThread, { $set: update }, { projection, returnDocument: "after" })

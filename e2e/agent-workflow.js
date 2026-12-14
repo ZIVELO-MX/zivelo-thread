@@ -130,6 +130,30 @@ async page => {
   const { data: delta } = await request(target + "&after=" + first._id, 200, { token });
   check(delta.messages.length === 1 && delta.messages[0]._id === reply._id, "El cursor no devolvió la respuesta");
 
+  const threadId = new URLSearchParams(query).get("thread");
+  const threads = "/projects/fidelity/threads";
+  const threadState = "/projects/fidelity/thread-state";
+  const { data: unread } = await request(threads + "?unread=true", 200, { token });
+  const latest = unread.find(thread => thread.id === threadId);
+  check(latest?.lastActivityAt, "Falta el hilo nuevo en el listado sin leer");
+  const { data: remaining } = await request(threadState, 200, {
+    method: "PATCH", token, body: { before: latest.lastActivityAt },
+  });
+  check(remaining.some(thread => thread.id === threadId), "El corte debe conservar la actividad de la hora exacta");
+  await page.getByRole("button", { name: "Marcar como leído" }).click();
+  await page.getByRole("button", { name: "Marcar como leído" }).waitFor({ state: "hidden" });
+  const { data: initialRead } = await request(threads + "/" + threadId, 200, { token });
+  check(initialRead.readBy.join(",") === "benji", "El hilo debe identificar a Benji como lector");
+  await page.getByRole("list", { name: "Perfiles que leyeron el hilo" }).getByText("Benji").waitFor();
+  check(!initialRead.unread, "La lectura desde la web no se compartió con el token");
+  const { data: raulState } = await request(threads + "/" + threadId, 200, { token: agentRaul.token });
+  check(raulState.readBy.join(",") === "benji", "Raúl debe poder ver quién leyó el hilo");
+  check(raulState.unread && !raulState.pinned, "El estado de lectura se filtró a otro perfil");
+  await request(threadState + "/" + threadId, 200, { method: "PATCH", token, body: { pinned: true } });
+  await request(target, 201, { method: "POST", token: agentRaul.token, body: { body: "Actividad posterior a la lectura" } });
+  const { data: reopened } = await request(threads + "?unread=true&pinned=true", 200, { token });
+  check(reopened.some(thread => thread.id === threadId && !thread.readBy.length), "La actividad posterior debe restaurar el estado sin leer y conservar el pin");
+
   const taskTitle = "Validar publicación E2E";
   const { data: task } = await request("/projects/fidelity/tasks?" + query, 201, {
     method: "POST", token: agentRaul.token, body: { title: taskTitle, assignee: "raul", messageId: reply._id },

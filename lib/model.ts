@@ -41,6 +41,18 @@ export const threadInput = z.object({
   title: short,
   pr: z.number().int().positive().max(2147483647).optional(),
 })
+export const threadTimestamp = z.iso.datetime({ offset: true })
+export const threadStatePatch = z.strictObject({
+  readThrough: threadTimestamp.optional(),
+  pinned: z.boolean().optional(),
+}).refine(patch => Object.keys(patch).length > 0, "Faltan cambios")
+export const threadReadCutoff = z.strictObject({ before: threadTimestamp })
+export const threadStateOutput = threadInput.extend({
+  id: projectId, lastActivityAt: threadTimestamp.nullable(), unread: z.boolean(), pinned: z.boolean(),
+  readBy: z.array(person),
+})
+export type ThreadWithState = z.infer<typeof threadStateOutput>
+
 export const general: ProjectThread = { id: "general", title: "General" }
 
 export const sampleProjects: Project[] = [

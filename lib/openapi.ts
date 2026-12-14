@@ -1,7 +1,7 @@
 import { z } from "zod"
 import {
   agentInput, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, person,
-  photoInput, projectId, projectInput, taskInput, taskPatch, threadInput,
+  photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, threadReadCutoff, threadStateOutput, threadStatePatch,
 } from "./model"
 
 const schema = (value: z.ZodType, io: "input" | "output" = "input") => {
@@ -85,7 +85,8 @@ export const openapi = {
       parameters: projectPath,
       get: {
         operationId: "listThreads", tags: ["Hilos"], summary: "Listar hilos, incluido General", security: either,
-        responses: { 200: payload("Hilos del proyecto", listOf("Thread")), ...errors(400, 401, 403, 404) },
+        parameters: [parameter("Unread"), parameter("Pinned")],
+        responses: { 200: payload("Hilos del proyecto", listOf("ThreadWithState")), ...errors(400, 401, 403, 404) },
       },
       post: {
         operationId: "createThread", tags: ["Hilos"], summary: "Crear hilo por tema o por PR", security: either,
@@ -98,7 +99,7 @@ export const openapi = {
       parameters: [...projectPath, parameter("ThreadId")],
       get: {
         operationId: "getThread", tags: ["Hilos"], summary: "Consultar un hilo", security: either,
-        responses: { 200: payload("Hilo", ref("Thread")), ...errors(400, 401, 403, 404) },
+        responses: { 200: payload("Hilo", ref("ThreadWithState")), ...errors(400, 401, 403, 404) },
       },
       patch: {
         operationId: "renameThread", tags: ["Hilos"], summary: "Cambiar el título de un hilo", security: either,
@@ -109,6 +110,22 @@ export const openapi = {
         operationId: "deleteThread", tags: ["Hilos"], summary: "Eliminar un hilo del proyecto", security: either,
         description: "General está protegido. Los mensajes y pendientes del hilo eliminado dejan de estar accesibles.",
         responses: { 204: { description: "Hilo eliminado" }, ...errors(400, 401, 403, 404) },
+      },
+    },
+    "/projects/{projectId}/thread-state": {
+      parameters: projectPath,
+      patch: {
+        operationId: "readThreadsBefore", tags: ["Hilos"], summary: "Marcar actividad anterior al corte como leída",
+        security: either, requestBody: body("ThreadReadCutoff"),
+        responses: { 200: payload("Hilos que siguen sin leer", listOf("ThreadWithState")), ...errors(...writeErrors, 404) },
+      },
+    },
+    "/projects/{projectId}/thread-state/{threadId}": {
+      parameters: [...projectPath, parameter("ThreadId")],
+      patch: {
+        operationId: "updateThreadState", tags: ["Hilos"], summary: "Marcar como leído, fijar o desfijar un hilo",
+        security: either, requestBody: body("ThreadStatePatch"),
+        responses: { 200: payload("Hilo con el estado actualizado", ref("ThreadWithState")), ...errors(...writeErrors, 404) },
       },
     },
     "/projects/{projectId}/messages": {
@@ -220,6 +237,8 @@ export const openapi = {
     },
     parameters: {
       ProjectId: { name: "projectId", in: "path", required: true, schema: schema(projectId), example: "zivelo-thread" },
+      Unread: { name: "unread", in: "query", schema: { type: "boolean" }, description: "Filtra por estado sin leer." },
+      Pinned: { name: "pinned", in: "query", schema: { type: "boolean" }, description: "Filtra por estado fijado." },
       ThreadId: { name: "threadId", in: "path", required: true, schema: schema(projectId) },
       TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
       AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },
@@ -236,6 +255,9 @@ export const openapi = {
       Project: schema(projectSchema, "output"),
       ThreadInput: schema(threadInput),
       ThreadTitle: schema(threadInput.pick({ title: true }).strict()),
+      ThreadWithState: schema(threadStateOutput, "output"),
+      ThreadReadCutoff: schema(threadReadCutoff),
+      ThreadStatePatch: { ...schema(threadStatePatch), minProperties: 1 },
       Thread: schema(threadInput.extend({ id: projectId }), "output"),
       MessageInput: schema(messageInput),
       Message: schema(messageInput.extend({ _id: id, owner: person, agent: z.string(), createdAt: z.iso.datetime() }), "output"),
