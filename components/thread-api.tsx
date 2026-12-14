@@ -1,9 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { Code2, Copy, ExternalLink, KeyRound } from "lucide-react"
+import { Copy, ExternalLink, KeyRound } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { Project, ProjectThread } from "@/lib/model"
 
 export function ThreadApi({ project, thread, openTokens }: {
@@ -30,11 +29,7 @@ export function ThreadApi({ project, thread, openTokens }: {
     }
   }
 
-  return <Popover onOpenChange={() => setFeedback("")}>
-    <PopoverTrigger asChild>
-      <Button size="sm" variant="ghost" aria-label="Usar API en este hilo"><Code2 /><span className="hidden sm:inline">API</span></Button>
-    </PopoverTrigger>
-    <PopoverContent align="end" className="w-[min(23rem,calc(100vw-2rem))] space-y-3" aria-label="API del hilo">
+  return <section className="space-y-3" aria-label="API del hilo">
       <div>
         <h2 className="text-sm font-semibold">API del hilo</h2>
         <p className="mt-1 text-xs text-muted-foreground">Configura <code>ZT_AGENT_TOKEN</code>. Para publicar, define <code>ZT_MESSAGE_KEY</code> y conserva su valor al reintentar.</p>
@@ -49,6 +44,5 @@ export function ThreadApi({ project, thread, openTokens }: {
         <a href="/api/openapi.json" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-sm text-xs underline underline-offset-4">OpenAPI <ExternalLink className="size-3" /></a>
       </div>
       {feedback && <p role="status" className="text-xs text-muted-foreground">{feedback}</p>}
-    </PopoverContent>
-  </Popover>
+  </section>
 }

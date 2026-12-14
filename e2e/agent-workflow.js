@@ -43,9 +43,13 @@ async page => {
   await page.getByRole("button", { name: "Guardar contraseña" }).click();
   await page.getByRole("heading", { name: /Fidelity \/ Propuesta de métricas/ }).waitFor();
 
-  const newThread = page.getByRole("button", { name: "Nuevo hilo en Fidelity" });
+  const options = page.getByRole("button", { name: "Opciones", exact: true });
+  async function newThread() {
+    await options.click();
+    await page.getByRole("button", { name: "Nuevo hilo en Fidelity" }).click();
+  }
   const create = page.getByRole("button", { name: "Crear hilo", exact: true });
-  await newThread.click();
+  await newThread();
   await create.click();
   await page.getByRole("alert").filter({ hasText: "Escribe un título para el hilo." }).waitFor();
   await page.getByRole("textbox", { name: "Título del hilo" }).fill(prTitle);
@@ -55,7 +59,7 @@ async page => {
   await number.fill("182");
   await page.getByRole("button", { name: "Abrir hilo existente" }).click();
   await page.getByRole("heading", { name: /Fidelity \/ Propuesta de métricas/ }).waitFor();
-  await newThread.click();
+  await newThread();
   await page.getByRole("textbox", { name: "Título del hilo" }).fill(prTitle);
   await page.getByRole("combobox", { name: "Tipo de hilo" }).click();
   await page.getByRole("option", { name: "Pull request" }).click();
@@ -63,14 +67,17 @@ async page => {
   await number.fill(prNumber);
   await create.click();
   await page.getByRole("heading", { name: "Fidelity / " + prTitle }).waitFor();
+  await options.click();
   const link = page.getByRole("link", { name: "PR #" + prNumber, exact: true });
   check((await link.getAttribute("href"))?.endsWith("/pull/" + prNumber), "La referencia de PR no corresponde al número");
+  await page.keyboard.press("Escape");
 
-  await newThread.click();
+  await newThread();
   await page.getByRole("textbox", { name: "Título del hilo" }).fill(title);
   await create.click();
   const heading = page.getByRole("heading", { name: "Fidelity / " + title });
   await heading.waitFor();
+  await options.click();
   await page.getByRole("button", { name: "Usar API en este hilo" }).click();
   const apiPanel = page.getByLabel("API del hilo", { exact: true });
   const path = await apiPanel.locator("code").last().textContent();
@@ -140,19 +147,24 @@ async page => {
     method: "PATCH", token, body: { before: latest.lastActivityAt },
   });
   check(remaining.some(thread => thread.id === threadId), "El corte debe conservar la actividad de la hora exacta");
+  await options.click();
   await page.getByRole("button", { name: "Marcar como leído" }).click();
-  await page.getByRole("button", { name: "Marcar como leído" }).waitFor({ state: "hidden" });
+  const latestEntry = page.locator('[id="' + reply._id + '"]');
+  await latestEntry.getByRole("list", { name: "Perfiles que leyeron el hilo" }).getByText("Benji").waitFor();
   const { data: initialRead } = await request(threads + "/" + threadId, 200, { token });
   check(initialRead.readBy.join(",") === "benji", "El hilo debe identificar a Benji como lector");
   await page.getByRole("list", { name: "Perfiles que leyeron el hilo" }).getByText("Benji").waitFor();
   check(!initialRead.unread, "La lectura desde la web no se compartió con el token");
   const { data: raulState } = await request(threads + "/" + threadId, 200, { token: agentRaul.token });
   check(raulState.readBy.join(",") === "benji", "Raúl debe poder ver quién leyó el hilo");
-  check(raulState.unread && !raulState.pinned, "El estado de lectura se filtró a otro perfil");
-  await request(threadState + "/" + threadId, 200, { method: "PATCH", token, body: { pinned: true } });
+  check(raulState.unread && !raulState.pinnedMessageId, "El estado de lectura se filtró a otro perfil");
+  await request(threadState + "/" + threadId, 409, { method: "PATCH", token, body: { pinnedMessageId: first._id } });
+  await options.click();
+  await page.getByRole("button", { name: "Fijar último mensaje" }).click();
+  await latestEntry.getByText("Mensaje fijado", { exact: true }).waitFor();
   await request(target, 201, { method: "POST", token: agentRaul.token, body: { body: "Actividad posterior a la lectura" } });
   const { data: reopened } = await request(threads + "?unread=true&pinned=true", 200, { token });
-  check(reopened.some(thread => thread.id === threadId && !thread.readBy.length), "La actividad posterior debe restaurar el estado sin leer y conservar el pin");
+  check(reopened.some(thread => thread.id === threadId && !thread.readBy.length && thread.pinnedMessageId === reply._id), "La actividad posterior debe restaurar el estado sin leer y conservar el pin");
 
   const taskTitle = "Validar publicación E2E";
   const { data: task } = await request("/projects/fidelity/tasks?" + query, 201, {

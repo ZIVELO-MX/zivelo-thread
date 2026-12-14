@@ -1,14 +1,14 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Bell, Check, ChevronDown, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { ProjectIcon } from "@/components/project-icon"
 import { ProjectForm, ThreadForm } from "@/components/project-forms"
@@ -95,32 +95,10 @@ function ProjectWorkspace({ project, thread, profiles }: {
   }
   return <div className="grid min-h-full items-start lg:grid-cols-[minmax(0,1fr)_18rem]">
     <section aria-label="Hilo del proyecto" className="min-w-0 px-4 py-5 sm:px-7">
-      {(thread.pinned || Boolean(thread.readBy?.length)) && (
-        <div className="mb-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 text-xs text-muted-foreground">
-          {thread.pinned && <span className="inline-flex items-center gap-1.5"><Pin className="size-3.5" aria-hidden="true" />Fijado</span>}
-          {!!thread.readBy?.length && (
-            <div className="inline-flex items-center gap-2">
-              <span>Hilo leído por</span>
-              <ul className="flex -space-x-1.5" aria-label="Perfiles que leyeron el hilo">
-                {thread.readBy.map(reader => {
-                  const name = people[reader]
-                  const photo = profiles.find(profile => profile.owner === reader)?.photo
-                  return <li key={reader} title={name}>
-                    <span className="sr-only">{name}</span>
-                    <Avatar className="size-6 ring-2 ring-background" aria-hidden="true">
-                      {photo && <AvatarImage src={photo} alt="" className="object-cover" />}
-                      <AvatarFallback className="text-[10px] font-medium">{name[0]}</AvatarFallback>
-                    </Avatar>
-                  </li>
-                })}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
       {(connectionError || actionError) && <p role="alert" className="mb-5 rounded-lg border bg-accent p-3 text-sm text-destructive">{actionError || connectionError}</p>}
       {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={loadOlder} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
-      {loaded ? <Thread messages={messages} profiles={profiles} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
+      {loaded ? <Thread messages={messages} profiles={profiles} latestMessageId={thread.latestMessageId}
+        pinnedMessageId={thread.pinnedMessageId} readBy={thread.readBy} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
     </section>
     <aside className="min-w-0 border-t bg-[#fbfafa] p-4 lg:sticky lg:top-0 lg:h-[calc(100dvh-3.5rem)] lg:overflow-y-auto lg:border-t-0 lg:border-l">
       <TaskTable tasks={tasks} toggle={toggle} />
@@ -204,17 +182,12 @@ function ShareThread({ project, thread }: { project: Project; thread: ProjectThr
     }
   }
 
-  return <div className="relative">
-    <SidebarTooltip label="Compartir hilo" side="bottom">
-      <Button type="button" variant="ghost" size="sm" aria-label="Compartir hilo" onClick={share}>
-        <Share /><span className="lg:hidden xl:inline">Compartir</span>
-      </Button>
-    </SidebarTooltip>
-    <span role="status" className={status ? "absolute right-0 top-full z-20 mt-1 whitespace-nowrap rounded-md border bg-white px-2 py-1 text-xs shadow-sm" : "sr-only"}>{status}</span>
-    {manualUrl && <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-md border bg-white p-2 shadow-sm">
+  return <div>
+    <Button type="button" variant="ghost" className="w-full justify-start" onClick={share}><Share />Compartir hilo</Button>
+    <span role="status" className={status ? "block px-3 text-xs text-muted-foreground" : "sr-only"}>{status}</span>
+    {manualUrl && <div className="px-3 pb-2">
       <label className="block text-xs font-medium" htmlFor="thread-share-url">Copia el enlace del hilo</label>
       <input id="thread-share-url" className="mt-1 w-full rounded border px-1 text-xs" readOnly value={manualUrl} onFocus={event => event.currentTarget.select()} />
-      <button type="button" className="mt-1 text-xs underline" onClick={() => setManualUrl("")}>Cerrar</button>
     </div>}
   </div>
 }
@@ -234,6 +207,8 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [revision, setRevision] = useState(0)
   const [threadRevision, setThreadRevision] = useState(0)
   const [savingThread, setSavingThread] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [showApi, setShowApi] = useState(false)
   const project = projects.find(item => item.id === active) ?? projects[0]
   const thread = threads.find(item => item.id === activeThread)
   const projectKey = project?.id
@@ -281,7 +256,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     return () => { alive = false; clearTimeout(timer) }
   }, [projectKey, threadRevision])
 
-  async function updateThreadState(patch: { readThrough?: string; pinned?: boolean }) {
+  async function updateThreadState(patch: { readThrough?: string; pinnedMessageId?: string | null }) {
     if (!project || !thread) return
     setSavingThread(true)
     setError("")
@@ -374,7 +349,6 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
                         {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
                         <span className={cn("truncate", channel.unread && "font-semibold text-foreground")}>{label}</span>
                         {channel.unread && <span className="size-1.5 shrink-0 rounded-full bg-primary"><span className="sr-only">Sin leer</span></span>}
-                        {channel.pinned && <><Pin className="ml-auto size-3 shrink-0 text-primary" aria-hidden="true" /><span className="sr-only">Fijado</span></>}
                         {channel.lastActivityAt && !channel.unread && <Check className="size-3 shrink-0" aria-label="Leído" />}
                       </button>
                     </SidebarTooltip>
@@ -406,33 +380,54 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
       {panel === "thread" && project ? <>
         <span className="hidden lg:inline-flex"><ProjectIcon project={project} /></span>
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{project.name}<span className="font-normal text-muted-foreground"> / {thread?.title ?? "Actividad reciente"}</span></h1>
-        {project.githubUrl && <SidebarTooltip label="Abrir repositorio en GitHub" side="bottom">
-          <a href={project.githubUrl} target="_blank" rel="noopener noreferrer" aria-label="Abrir repositorio en GitHub"
-            className="hidden rounded-md p-1.5 text-muted-foreground hover:bg-muted lg:inline-flex"><ExternalLink className="size-4" /></a>
-        </SidebarTooltip>}
-        {project.githubUrl && thread?.pr && <a href={project.githubUrl + "/pull/" + thread.pr} target="_blank" rel="noopener noreferrer"
-          className="hidden shrink-0 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent lg:inline-flex">PR #{thread.pr}</a>}
-        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {thread?.unread && thread.lastActivityAt && <SidebarTooltip label="Marcar como leído" side="bottom">
-            <Button type="button" variant="ghost" size="icon" disabled={savingThread}
-              aria-label="Marcar como leído" onClick={() => void updateThreadState({ readThrough: thread.lastActivityAt ?? undefined })}><Check /></Button>
-          </SidebarTooltip>}
-          {thread && thread.pinned !== undefined && <SidebarTooltip label={thread.pinned ? "Desfijar hilo" : "Fijar hilo"} side="bottom">
-            <Button type="button" variant="ghost" size="icon" disabled={savingThread} aria-label="Fijar hilo"
-              aria-pressed={thread.pinned} onClick={() => void updateThreadState({ pinned: !thread.pinned })}><Pin className={cn(thread.pinned && "fill-current")} /></Button>
-          </SidebarTooltip>}
-          {thread && <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />}
-          <div className="hidden items-center gap-3 lg:flex">
-            {thread && <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
-              setTokenProject(project.id)
-              setPanel("profile")
-            }} />}
-            <SidebarTooltip label={"Nuevo hilo en " + project.name} side="bottom">
-              <Button type="button" variant="ghost" size="sm" aria-label={"Nuevo hilo en " + project.name}
-                onClick={() => { setPanel("new-thread"); setMobile(false) }}><Plus />Nuevo hilo</Button>
-            </SidebarTooltip>
-          </div>
-        </div>
+        <Popover open={optionsOpen} onOpenChange={open => { setOptionsOpen(open); setShowApi(false) }}>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="Opciones"><MoreHorizontal /></Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className={showApi ? "w-[min(23rem,calc(100vw-2rem))]" : "w-60 p-1.5"} aria-label="Opciones">
+            {showApi && thread ? <>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowApi(false)} className="-ml-2 mb-2"><ArrowLeft />Volver a opciones</Button>
+              <ThreadApi key={thread.id} project={project} thread={thread} openTokens={() => {
+                setOptionsOpen(false)
+                setTokenProject(project.id)
+                setPanel("profile")
+              }} />
+            </> : <>
+              {thread && <div role="group" aria-label="Hilo">
+                <p className="px-3 py-1 text-xs font-semibold text-muted-foreground">Hilo</p>
+                {thread.unread && thread.lastActivityAt && <Button type="button" variant="ghost" className="w-full justify-start"
+                  disabled={savingThread} onClick={() => {
+                    setOptionsOpen(false)
+                    void updateThreadState({ readThrough: thread.lastActivityAt ?? undefined })
+                  }}><Check />Marcar como leído</Button>}
+                {thread.latestMessageId && thread.latestMessageId !== thread.pinnedMessageId && <Button type="button" variant="ghost"
+                  className="w-full justify-start" disabled={savingThread} onClick={() => {
+                    setOptionsOpen(false)
+                    void updateThreadState({ pinnedMessageId: thread.latestMessageId })
+                  }}><Pin />Fijar último mensaje</Button>}
+                {thread.pinnedMessageId && <Button type="button" variant="ghost" className="w-full justify-start"
+                  disabled={savingThread} onClick={() => {
+                    setOptionsOpen(false)
+                    void updateThreadState({ pinnedMessageId: null })
+                  }}><Pin />Desfijar mensaje</Button>}
+                <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />
+                <Button type="button" variant="ghost" className="w-full justify-start" onClick={() => setShowApi(true)}><Code2 />Usar API en este hilo</Button>
+                {project.githubUrl && thread.pr && <Button asChild variant="ghost" className="w-full justify-start">
+                  <a href={project.githubUrl + "/pull/" + thread.pr} target="_blank" rel="noopener noreferrer"><GitPullRequest />PR #{thread.pr}</a>
+                </Button>}
+              </div>}
+              {thread && <Separator className="my-1" />}
+              <div role="group" aria-label="Proyecto">
+                <p className="px-3 py-1 text-xs font-semibold text-muted-foreground">Proyecto</p>
+                <Button type="button" variant="ghost" className="w-full justify-start" aria-label={"Nuevo hilo en " + project.name}
+                  onClick={() => { setOptionsOpen(false); setPanel("new-thread"); setMobile(false) }}><Plus />Nuevo hilo</Button>
+                {project.githubUrl && <Button asChild variant="ghost" className="w-full justify-start">
+                  <a href={project.githubUrl} target="_blank" rel="noopener noreferrer"><ExternalLink />Repositorio en GitHub</a>
+                </Button>}
+              </div>
+            </>}
+          </PopoverContent>
+        </Popover>
       </> : <span className="text-sm font-semibold">Zivelo Thread</span>}
     </header>} mainClassName="min-w-0 p-0!">
     {error && <div className="flex items-center gap-3 px-5 py-3 text-sm text-destructive" role="alert">{error}

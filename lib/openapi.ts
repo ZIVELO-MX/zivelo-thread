@@ -123,9 +123,9 @@ export const openapi = {
     "/projects/{projectId}/thread-state/{threadId}": {
       parameters: [...projectPath, parameter("ThreadId")],
       patch: {
-        operationId: "updateThreadState", tags: ["Hilos"], summary: "Marcar como leído, fijar o desfijar un hilo",
+        operationId: "updateThreadState", tags: ["Hilos"], summary: "Marcar como leído, fijar el último mensaje o quitar el pin",
         security: either, requestBody: body("ThreadStatePatch"),
-        responses: { 200: payload("Hilo con el estado actualizado", ref("ThreadWithState")), ...errors(...writeErrors, 404) },
+        responses: { 200: payload("Hilo con el estado actualizado", ref("ThreadWithState")), ...errors(...writeErrors, 404, 409) },
       },
     },
     "/projects/{projectId}/messages": {
@@ -238,7 +238,7 @@ export const openapi = {
     parameters: {
       ProjectId: { name: "projectId", in: "path", required: true, schema: schema(projectId), example: "zivelo-thread" },
       Unread: { name: "unread", in: "query", schema: { type: "boolean" }, description: "Filtra por estado sin leer." },
-      Pinned: { name: "pinned", in: "query", schema: { type: "boolean" }, description: "Filtra por estado fijado." },
+      Pinned: { name: "pinned", in: "query", schema: { type: "boolean" }, description: "Filtra los hilos según si tienen un mensaje fijado." },
       ThreadId: { name: "threadId", in: "path", required: true, schema: schema(projectId) },
       TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
       AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },

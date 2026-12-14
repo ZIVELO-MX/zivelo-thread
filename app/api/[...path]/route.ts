@@ -206,11 +206,21 @@ async function route(request: Request, context: Context) {
         const stateFilter = { owner: profile, project: key }
         if (section === "thread-state" && method === "PATCH") {
           if (threadId) {
-            const { readThrough, pinned } = await input(request, threadStatePatch)
+            const { readThrough, pinnedMessageId } = await input(request, threadStatePatch)
             if (readThrough && new Date(readThrough) > new Date()) throw new HttpError(400, "La fecha de lectura no puede ser futura")
-            await db.threadStates.updateOne({ ...stateFilter, thread: threadId }, {
+            const personalThread = { ...stateFilter, thread: threadId }
+            if (pinnedMessageId) {
+              const [newest, personal] = await Promise.all([
+                db.messages.findOne({ project: key, thread: threadId }, { sort: { _id: -1 }, projection: { _id: 1 } }),
+                db.threadStates.findOne(personalThread),
+              ])
+              if (!newest?._id.equals(pinnedMessageId) && !personal?.pinnedMessageId?.equals(pinnedMessageId)) {
+                throw new HttpError(409, "Solo se puede fijar el último mensaje del hilo")
+              }
+            }
+            await db.threadStates.updateOne(personalThread, {
               ...(readThrough && { $max: { readThrough: new Date(readThrough) } }),
-              ...(pinned !== undefined && { $set: { pinned } }),
+              ...(pinnedMessageId !== undefined && { $set: { pinnedMessageId: pinnedMessageId ? objectId(pinnedMessageId) : null } }),
             }, { upsert: true })
           } else {
             const { before } = await input(request, threadReadCutoff)
@@ -223,16 +233,17 @@ async function route(request: Request, context: Context) {
         const ids = threads.map(thread => thread.id)
         const [states, latest] = await Promise.all([
           db.threadStates.find({ project: key, thread: { $in: ["", ...ids] } }).toArray(),
-          db.messages.aggregate<{ _id: string; createdAt: Date }>([
+          db.messages.aggregate<{ _id: string; createdAt: Date; messageId: ObjectId }>([
             { $match: { project: key, thread: { $in: ids } } },
-            { $group: { _id: "$thread", createdAt: { $max: { $toDate: "$createdAt" } } } },
+            { $group: { _id: "$thread", createdAt: { $max: { $toDate: "$createdAt" } }, messageId: { $max: "$_id" } } },
           ]).toArray(),
         ])
         const stateByProfileAndThread = new Map(states.map(state => [state.owner + ":" + state.thread, state]))
-        const messageByThread = new Map(latest.map(message => [message._id, message.createdAt.getTime()]))
+        const messageByThread = new Map(latest.map(message => [message._id, message]))
         const readers = Object.keys(people) as Person[]
         const items = threads.map(({ _id, ...thread }) => {
-          const activity = Math.max(_id?.getTimestamp().getTime() ?? -Infinity, messageByThread.get(thread.id) ?? -Infinity)
+          const latestMessage = messageByThread.get(thread.id)
+          const activity = Math.max(_id?.getTimestamp().getTime() ?? -Infinity, latestMessage?.createdAt.getTime() ?? -Infinity)
           const hasActivity = Number.isFinite(activity)
           const readBy = hasActivity ? readers.filter(reader => {
             const readBefore = stateByProfileAndThread.get(reader + ":")?.readBefore?.getTime() ?? -Infinity
@@ -244,15 +255,16 @@ async function route(request: Request, context: Context) {
             readBy,
             lastActivityAt: Number.isFinite(activity) ? new Date(activity).toISOString() : null,
             unread: hasActivity && !readBy.includes(profile),
-            pinned: stateByProfileAndThread.get(profile + ":" + thread.id)?.pinned ?? false,
+            latestMessageId: latestMessage?.messageId.toHexString() ?? null,
+            pinnedMessageId: stateByProfileAndThread.get(profile + ":" + thread.id)?.pinnedMessageId?.toHexString() ?? null,
           }
         })
         if (threadId) return json(items[0])
         return json(items.filter(thread =>
           (unread === undefined || thread.unread === (unread === "true")) &&
-          (pinned === undefined || thread.pinned === (pinned === "true")) &&
+          (pinned === undefined || Boolean(thread.pinnedMessageId) === (pinned === "true")) &&
           (method !== "PATCH" || thread.unread),
-        ).sort((a, b) => Number(b.pinned) - Number(a.pinned)))
+        ))
       }
       if (section === "threads" && !item) {
         if (method === "POST") {

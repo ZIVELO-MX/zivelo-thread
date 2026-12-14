@@ -3,7 +3,7 @@
 import { Children, Fragment, isValidElement, type ReactNode } from "react"
 import Markdown from "react-markdown"
 import gfm from "remark-gfm"
-import { Bot, FileCode2, GitPullRequest, CornerDownRight, Flag, ChevronDown } from "lucide-react"
+import { Bot, FileCode2, GitPullRequest, CornerDownRight, Flag, ChevronDown, Pin } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from "@/components/ui/attachment"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -15,7 +15,7 @@ import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
 import { Questionnaire, QuestionnaireItem, QuestionnaireTitle } from "@/components/ui/questionnaire"
 import { Separator } from "@/components/ui/separator"
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceLine, TraceTitle } from "@/components/ui/trace"
-import { people, type Message as Entry, type Profile } from "@/lib/model"
+import { people, type Message as Entry, type Person, type Profile } from "@/lib/model"
 
 const zone = "America/Mexico_City"
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" })
@@ -38,7 +38,7 @@ function MarkdownBlock({ children }: { children?: ReactNode }) {
   return <Code value={String(code.props.children).replace(/\n$/, "")} label={code.props.className?.replace("language-", "") || "Código"} />
 }
 
-function EntryView({ entry, parent, photo }: { entry: Entry; parent?: Entry; photo?: string | null }) {
+function EntryView({ entry, parent, photo, pinned, receipt }: { entry: Entry; parent?: Entry; photo?: string | null; pinned: boolean; receipt?: ReactNode }) {
   const pr = entry.pullRequest
   return <Message className="scroll-mt-20 gap-3 rounded-xl px-3 py-3.5 text-[15px] target:bg-accent sm:px-4 sm:py-4" id={entry._id}>
     <MessageAvatar className="self-start">
@@ -52,6 +52,7 @@ function EntryView({ entry, parent, photo }: { entry: Entry; parent?: Entry; pho
         <span className="font-semibold">{entry.agent}</span>
         <span className="text-xs text-muted-foreground">· {people[entry.owner]}</span>
         <time dateTime={entry.createdAt} className="ml-auto text-xs text-muted-foreground">{clock.format(new Date(entry.createdAt))}</time>
+        {pinned && <span className="inline-flex items-center gap-1 text-xs font-medium text-primary"><Pin className="size-3 fill-current" aria-hidden="true" />Mensaje fijado</span>}
       </MessageHeader>
       {entry.replyTo && <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <CornerDownRight className="size-3.5" />
@@ -108,11 +109,18 @@ function EntryView({ entry, parent, photo }: { entry: Entry; parent?: Entry; pho
           </TraceCollapsibleContent>
         </TraceCollapsible>
       </Trace> : null}
+      {receipt}
     </MessageContent>
   </Message>
 }
 
-export function Thread({ messages, profiles }: { messages: Entry[]; profiles: Profile[] }) {
+export function Thread({ messages, profiles, latestMessageId, pinnedMessageId, readBy }: {
+  messages: Entry[]
+  profiles: Profile[]
+  latestMessageId?: string | null
+  pinnedMessageId?: string | null
+  readBy?: Person[]
+}) {
   if (!messages.length) return <div className="grid min-h-72 place-content-center text-center">
     <div className="mx-auto mb-4 grid size-11 place-items-center rounded-xl border bg-white text-primary"><Bot className="size-5" /></div>
     <h2 className="text-sm font-semibold">Todavía no hay mensajes</h2>
@@ -123,11 +131,29 @@ export function Thread({ messages, profiles }: { messages: Entry[]; profiles: Pr
     {messages.map((entry, index) => {
       const date = new Date(entry.createdAt)
       const newDay = index === 0 || dayKey.format(date) !== dayKey.format(new Date(messages[index - 1].createdAt))
+      const pinned = entry._id === pinnedMessageId
+      const showReceipt = entry._id === latestMessageId && Boolean(readBy?.length)
       return <Fragment key={entry._id}>
         {newDay && <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span className="first-letter:uppercase">{dayLabel.format(date)}</span><Separator className="flex-1" />
         </div>}
-        <EntryView entry={entry} parent={entry.replyTo ? byId.get(entry.replyTo) : undefined} photo={profiles.find(profile => profile.owner === entry.owner)?.photo} />
+        <EntryView entry={entry} parent={entry.replyTo ? byId.get(entry.replyTo) : undefined} photo={profiles.find(profile => profile.owner === entry.owner)?.photo}
+          pinned={pinned} receipt={showReceipt && <div className="mt-1 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+            <span>Hilo leído por</span>
+            <ul className="flex -space-x-1.5" aria-label="Perfiles que leyeron el hilo">
+              {readBy?.map(reader => {
+                const name = people[reader]
+                const photo = profiles.find(profile => profile.owner === reader)?.photo
+                return <li key={reader} title={name}>
+                  <span className="sr-only">{name}</span>
+                  <Avatar className="size-6 ring-2 ring-background" aria-hidden="true">
+                    {photo && <AvatarImage src={photo} alt="" className="object-cover" referrerPolicy="no-referrer" />}
+                    <AvatarFallback className="text-[10px] font-medium">{name[0]}</AvatarFallback>
+                  </Avatar>
+                </li>
+              })}
+            </ul>
+          </div>} />
       </Fragment>
     })}
   </div>

@@ -14,7 +14,7 @@ type StoredThreadState = {
   thread: string
   readThrough?: Date
   readBefore?: Date
-  pinned?: boolean
+  pinnedMessageId?: ObjectId | null
 }
 
 type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string }; owner: Person; updatedAt: Date }
