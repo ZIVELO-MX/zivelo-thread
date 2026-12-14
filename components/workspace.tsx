@@ -81,7 +81,10 @@ function ProjectWorkspace({ project, thread, profiles }: {
   useEffect(() => {
     if (!jumpTarget) return
     const destination = jumpTarget === "end" ? threadEnd.current : document.getElementById(jumpTarget)
-    destination?.scrollIntoView({ block: jumpTarget === "end" ? "end" : "start" })
+    destination?.scrollIntoView({
+      block: jumpTarget === "end" ? "end" : "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    })
     setJumpTarget(null)
   }, [jumpTarget])
 
