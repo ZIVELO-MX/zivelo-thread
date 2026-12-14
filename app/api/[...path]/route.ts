@@ -250,13 +250,19 @@ async function route(request: Request, context: Context) {
             const readThrough = stateByProfileAndThread.get(reader + ":" + thread.id)?.readThrough?.getTime() ?? -Infinity
             return activity < readBefore || activity <= readThrough
           }) : []
+          const personal = stateByProfileAndThread.get(profile + ":" + thread.id)
+          const readBefore = Math.max(
+            stateByProfileAndThread.get(profile + ":")?.readBefore?.getTime() ?? -Infinity,
+            (personal?.readThrough?.getTime() ?? -Infinity) + 1,
+          )
           return {
             ...thread,
             readBy,
+            readBefore: Number.isFinite(readBefore) ? new Date(readBefore).toISOString() : null,
             lastActivityAt: Number.isFinite(activity) ? new Date(activity).toISOString() : null,
             unread: hasActivity && !readBy.includes(profile),
             latestMessageId: latestMessage?.messageId.toHexString() ?? null,
-            pinnedMessageId: stateByProfileAndThread.get(profile + ":" + thread.id)?.pinnedMessageId?.toHexString() ?? null,
+            pinnedMessageId: personal?.pinnedMessageId?.toHexString() ?? null,
           }
         })
         if (threadId) return json(items[0])

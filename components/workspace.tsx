@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { ArrowDown, ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -37,6 +37,10 @@ function ProjectWorkspace({ project, thread, profiles }: {
   const [loaded, setLoaded] = useState(false)
   const [connectionError, setConnectionError] = useState("")
   const [actionError, setActionError] = useState("")
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null)
+  const threadEnd = useRef<HTMLDivElement>(null)
+  const readBefore = thread.readBefore ? Date.parse(thread.readBefore) : -Infinity
+  const firstUnread = thread.unread ? messages.find(message => Date.parse(message.createdAt) >= readBefore) : undefined
   const base = "projects/" + project.id
   const query = "?thread=" + thread.id
   useEffect(() => {
@@ -74,14 +78,33 @@ function ProjectWorkspace({ project, thread, profiles }: {
     return () => { stopped = true; clearTimeout(timeout) }
   }, [base, query])
 
-  async function loadOlder() {
+  useEffect(() => {
+    if (!jumpTarget) return
+    const destination = jumpTarget === "end" ? threadEnd.current : document.getElementById(jumpTarget)
+    destination?.scrollIntoView({ block: jumpTarget === "end" ? "end" : "start" })
+    setJumpTarget(null)
+  }, [jumpTarget])
+
+  async function loadOlder(jumpToUnread = false) {
     if (!messages.length) return
     setLoadingOlder(true)
     setActionError("")
     try {
-      const page = await api<MessagePage>(base + "/messages" + query + "&before=" + messages[0]._id)
-      setMessages(current => [...page.messages, ...current])
-      setOlder(page.hasMore)
+      let first = messages[0]
+      let hasMore = older
+      let earlier: Message[] = []
+      do {
+        const page = await api<MessagePage>(base + "/messages" + query + "&before=" + first._id)
+        hasMore = page.hasMore
+        earlier = [...page.messages, ...earlier]
+        first = page.messages[0] ?? first
+      } while (jumpToUnread && hasMore && Date.parse(first.createdAt) >= readBefore)
+      setMessages(current => [...earlier, ...current])
+      setOlder(hasMore)
+      if (jumpToUnread) {
+        const target = earlier.find(message => Date.parse(message.createdAt) >= readBefore) ?? firstUnread
+        setJumpTarget(target?._id ?? "end")
+      }
     } catch (error) { setActionError(errorText(error)) }
     finally { setLoadingOlder(false) }
   }
@@ -95,10 +118,17 @@ function ProjectWorkspace({ project, thread, profiles }: {
   }
   return <div className="grid min-h-full items-start lg:grid-cols-[minmax(0,1fr)_18rem]">
     <section aria-label="Hilo del proyecto" className="min-w-0 px-4 py-5 sm:px-7">
+      {messages.length > 0 && <div className="mx-auto mb-4 flex max-w-4xl justify-center">
+        <Button type="button" variant="outline" size="sm" disabled={loadingOlder} onClick={() => {
+          if (firstUnread && older && firstUnread === messages[0]) void loadOlder(true)
+          else setJumpTarget(firstUnread?._id ?? "end")
+        }}><ArrowDown aria-hidden="true" />{firstUnread ? "Llévame a lo que no he leído" : "Llévame al final"}</Button>
+      </div>}
       {(connectionError || actionError) && <p role="alert" className="mb-5 rounded-lg border bg-accent p-3 text-sm text-destructive">{actionError || connectionError}</p>}
-      {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={loadOlder} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
+      {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={() => void loadOlder()} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
       {loaded ? <Thread messages={messages} profiles={profiles} latestMessageId={thread.latestMessageId}
         pinnedMessageId={thread.pinnedMessageId} readBy={thread.readBy} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
+      <div ref={threadEnd} />
     </section>
     <aside className="min-w-0 border-t bg-[#fbfafa] p-4 lg:sticky lg:top-0 lg:h-[calc(100dvh-3.5rem)] lg:overflow-y-auto lg:border-t-0 lg:border-l">
       <TaskTable tasks={tasks} toggle={toggle} />

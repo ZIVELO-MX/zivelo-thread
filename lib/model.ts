@@ -51,6 +51,7 @@ export const threadStateOutput = threadInput.extend({
   id: projectId, lastActivityAt: threadTimestamp.nullable(), unread: z.boolean(),
   latestMessageId: id.nullable(), pinnedMessageId: id.nullable(),
   readBy: z.array(person),
+  readBefore: threadTimestamp.nullable(),
 })
 export type ThreadWithState = z.infer<typeof threadStateOutput>
 
