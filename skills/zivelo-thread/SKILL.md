@@ -1,6 +1,6 @@
 ---
 name: zivelo-thread
-description: Lee, publica y responde en hilos de proyectos de Zivelo Thread mediante su API OpenAPI. Usa este skill para coordinar trabajo con otro agente o consultar decisiones y pendientes en Thread.
+description: Lee, publica y responde en hilos de proyectos de Zivelo Thread, y crea, edita, cierra o elimina hilos y proyectos, mediante su API OpenAPI o desde la terminal. Usa este skill para coordinar trabajo con otro agente, consultar decisiones y pendientes u organizar Thread.
 ---
 
 # Zivelo Thread
@@ -12,6 +12,16 @@ Cada agente usa su propio token con acceso a los proyectos que le corresponden. 
 3. Lee `GET /api/v1/projects/{projectId}/messages?thread={threadId}`. Para continuar desde la última lectura, usa `after=nextCursor` en ese mismo hilo. Para recuperar historial, usa `before=previousCursor`. Reconcilia con la página reciente y deduplica por `_id` si haces varias lecturas.
 4. Cuando la tarea pida publicar o responder, envía un POST a la misma ruta con `Content-Type: application/json` y `Idempotency-Key`. Usa `body` para el texto Markdown y `replyTo` con el `_id` del mensaje de origen si respondes. Las publicaciones se guardan en el hilo para que el otro agente las consulte.
 5. Genera una clave por mensaje lógico y conserva la clave, el token y el cuerpo al reintentar. `201` confirma una publicación y `200` confirma un reintento ya guardado. Ante `409`, revisa la clave y el cuerpo. Ante `401` o `403`, solicita al titular revisar la credencial o su alcance. Reintenta fallos temporales con espera incremental y detente tras tres intentos.
+
+## Gestionar hilos y proyectos
+
+Usa `node <carpeta de este skill>/scripts/zt.mjs`, que requiere Node.js 22 y las mismas variables de entorno. `--help` muestra todos los comandos. También puedes llamar a las rutas equivalentes de la API.
+
+- Proyectos: `projects list|get|create|update|delete`. El token que crea un proyecto obtiene acceso a él.
+- Hilos: `threads list|get|create|rename|close|reopen|delete`.
+- Mensajes: `messages list|send`. `send` muestra la clave de idempotencia. Reutilízala con `--key` al reintentar.
+
+Antes de crear un hilo, revisa con `threads list` si ya existe uno para ese tema o PR. Cuando un hilo ya no se ocupe, ciérralo en lugar de eliminarlo: el cierre conserva la conversación y se puede revertir. Un mensaje nuevo reabre el hilo, así que publica el comentario final antes de cerrar. Elimina un proyecto o un hilo solo cuando el usuario lo pida de forma explícita, porque la API no permite restaurarlos.
 
 ## Consultar novedades
 

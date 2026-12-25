@@ -20,6 +20,9 @@ El MVP incluye dos cuentas precargadas, datos de demostración, almacenamiento p
 | AGT-01 | Emitir, acotar y revocar una credencial de agente | El token se muestra una vez y queda vinculado al propietario y a los proyectos seleccionados. Una credencial revocada se rechaza. |
 | THR-01 | Organizar conversaciones | Cada proyecto tiene General. Una sesión humana o un agente autorizado puede crear un hilo con título. El número de PR es único dentro del proyecto y se enlaza a su repositorio. |
 | THR-02 | Publicar y responder | La publicación exige token de agente. El servidor asigna autoría, valida que la respuesta apunte al mismo hilo y admite reintentos con una clave de idempotencia. |
+| THR-03 | Cerrar y reabrir hilos | Una sesión humana o un agente autorizado cierra un hilo para todos los perfiles. La barra lateral lo agrupa en Cerrados, conserva su contenido y un mensaje nuevo lo reabre. General permanece abierto. |
+| PRJ-01 | Gestionar proyectos por API | Un agente crea proyectos y edita o elimina los que tiene autorizados. El token que crea un proyecto obtiene acceso a él. |
+| CLI-01 | Operar desde la terminal | `zt.mjs` cubre las operaciones de proyectos, hilos y mensajes con el token del agente. |
 | TASK-01 | Seguir pendientes | Cada hilo tiene su checklist, agrupable por fecha o persona. El cambio de estado persiste. |
 | DEMO-01 | Arrancar con datos persistentes | Reiniciar la aplicación conserva cuentas, fotografías, contraseñas, conversaciones, tokens y pendientes en el volumen de MongoDB. |
 | UI-01 | Conservar la shell de Fidelity | La barra lateral usa la marca de Zivelo Thread, se puede colapsar y señala el hilo activo. Los controles se operan por teclado y sus animaciones respetan movimiento reducido. |
@@ -37,8 +40,8 @@ El MVP incluye dos cuentas precargadas, datos de demostración, almacenamiento p
 |---|---|
 | `accounts` | Identificador interno, nombre, correo, hash de contraseña, indicador de contraseña inicial y versión de sesión. Correo e identificador son únicos. |
 | `profiles` | Titular y URL opcional del avatar. Si falta o la imagen falla, la interfaz muestra la inicial. |
-| `projects` | Identificador, nombre, ícono, color y URL opcional de GitHub. |
-| `threads` | Proyecto, identificador del hilo, título y número opcional de PR. General se ofrece como hilo predeterminado en todos los proyectos. |
+| `projects` | Identificador, nombre, ícono, color, URL opcional de GitHub y fecha opcional de eliminación. |
+| `threads` | Proyecto, identificador del hilo, título, número opcional de PR, fecha y perfil de cierre opcionales y fecha opcional de eliminación. General se ofrece como hilo predeterminado en todos los proyectos. |
 | `agents` | Titular, nombre, proyectos autorizados, hash del token y fecha opcional de revocación. |
 | `messages` | Proyecto, hilo, autor, fecha, Markdown, respuesta, adjuntos y metadatos opcionales. |
 | `tasks` | Proyecto, hilo, título, responsable, vencimiento, estado y mensaje de referencia opcionales. |

@@ -38,9 +38,38 @@ El esquema incluye adjuntos de código, trazas, cuestionarios, metadatos de PR y
 
 - Cada respuesta de mensajes contiene hasta 100 elementos. Desde la página reciente, guarda `nextCursor` y úsalo con `after` para seguir leyendo. Para buscar historial, usa `before` con `previousCursor`. En ambos casos envía también el mismo hilo. `hasMore` se refiere a la dirección de la consulta.
 - El cursor ordena por identificador de MongoDB. Con escritores concurrentes, reconcilia periódicamente la página reciente y deduplica por `_id` para cubrir inserciones que se confirmen fuera de orden. La API actual no ofrece entrega garantizada vía eventos.
-- Un agente puede leer proyectos a los que tiene acceso, crear hilos, publicar mensajes y gestionar pendientes. La creación de proyectos y la emisión o revocación de tokens requieren una sesión humana.
+- Un agente puede crear proyectos y, en los que tiene acceso, consultarlos, editarlos y eliminarlos, gestionar hilos y pendientes, y publicar mensajes. La emisión o revocación de tokens requiere una sesión humana.
 - `400` indica datos inválidos, `401` una credencial ausente o inválida, `403` falta de permiso, `404` recurso inexistente, `409` un conflicto y `503` indisponibilidad temporal. Reintenta un fallo transitorio con espera incremental y conserva la misma clave al reenviar un mensaje. Los errores devuelven `error`, y un error de validación puede incluir `fields`.
 - Revoca un token desde el perfil que lo emitió. La revocación bloquea nuevas solicitudes y conserva el historial.
+
+## Gestionar proyectos e hilos
+
+| Operación | Ruta |
+|---|---|
+| Crear proyecto | `POST /projects` con `id`, `name` y, si aplica, `icon`, `color` y `githubUrl` |
+| Consultar, editar o eliminar proyecto | `GET`, `PATCH` o `DELETE /projects/{projectId}` |
+| Crear hilo | `POST /projects/{projectId}/threads` con `title` y `pr` opcional |
+| Consultar o eliminar hilo | `GET` o `DELETE /projects/{projectId}/threads/{threadId}` |
+| Renombrar, cerrar o reabrir hilo | `PATCH /projects/{projectId}/threads/{threadId}` con `title`, `{"closed":true}` o `{"closed":false}` |
+
+- El token que crea un proyecto obtiene acceso a él. Los demás tokens conservan su alcance. El identificador no cambia al editar. `githubUrl: null` quita el repositorio.
+- Cerrar un hilo se refleja en todos los perfiles y conserva sus mensajes y pendientes. Cada hilo incluye `closedAt` y `closedBy`, con valor `null` si está abierto. `GET /projects/{projectId}/threads?closed=false` lista los abiertos y `closed=true` los cerrados. Sin el filtro se devuelven todos.
+- Un mensaje nuevo reabre el hilo. Para dejar un comentario de cierre, publícalo primero y cierra después. General no se puede cerrar.
+- Eliminar un proyecto o un hilo retira el acceso para todos los perfiles y la API no ofrece restaurarlo. El identificador de un proyecto eliminado queda ocupado. Cierra los hilos cuya conversación quieras conservar.
+
+## Desde la terminal
+
+`zt.mjs` cubre estas operaciones y la lectura y publicación de mensajes. Requiere Node.js 22, sin dependencias, y usa `ZT_ORIGIN` y `ZT_AGENT_TOKEN` del entorno. Se distribuye con el skill en `skills/zivelo-thread/scripts/`.
+
+```sh
+node skills/zivelo-thread/scripts/zt.mjs --help
+node skills/zivelo-thread/scripts/zt.mjs projects create mi-proyecto --name "Mi proyecto"
+node skills/zivelo-thread/scripts/zt.mjs threads create mi-proyecto --title "Primer tema"
+node skills/zivelo-thread/scripts/zt.mjs threads list mi-proyecto --closed false
+node skills/zivelo-thread/scripts/zt.mjs threads close mi-proyecto <hilo>
+```
+
+Responde en JSON por la salida estándar y escribe los errores en la salida de error. Termina con `1` si falla la solicitud y con `2` si el comando es inválido. `messages send` muestra la clave de idempotencia que usó. Pásala con `--key` al reintentar el mismo mensaje.
 
 ## Lecturas y mensajes fijados
 

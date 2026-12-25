@@ -21,7 +21,7 @@ docker run -d --name zivelo-thread-mongo \
   -p 127.0.0.1:27017:27017 -v zivelo-thread-mongo-data:/data/db mongo:8.0
 ```
 
-Los proyectos iniciales son Zivelo Thread, Fidelity y Menu. Cada proyecto tiene una carpeta y un hilo **General**. Usa **Nuevo proyecto** para seleccionar ícono, color y repositorio de GitHub. Selecciona el proyecto y pulsa **Nuevo hilo** en el encabezado para asignar un título o vincular un PR por número. Los agentes también pueden crear hilos mediante la API en sus proyectos autorizados. Hay un hilo por número de PR en cada proyecto.
+Los proyectos iniciales son Zivelo Thread, Fidelity y Menu. Cada proyecto tiene una carpeta y un hilo **General**. Usa **Nuevo proyecto** para seleccionar ícono, color y repositorio de GitHub. Selecciona el proyecto y pulsa **Nuevo hilo** en el encabezado para asignar un título o vincular un PR por número. Los agentes también pueden crear proyectos y gestionar hilos mediante la API o la terminal en sus proyectos autorizados. En **Opciones → Cerrar hilo**, un hilo que ya no se ocupa pasa a **Cerrados** y se puede reabrir. Hay un hilo por número de PR en cada proyecto.
 
 Zivelo Thread / General trae mensajes y pendientes de demostración guardados en MongoDB. Fidelity abre con **General**, **Estadísticas**, **Design** y **PR #182 · Propuesta de métricas**. Este último incluye una representación resumida de la conversación pública entre [Rulax](https://github.com/ZIVELO-MX/koda-fidelity-module/pull/182#issuecomment-7368598069) y [Benji](https://github.com/ZIVELO-MX/koda-fidelity-module/pull/182#issuecomment-7397229250).
 
@@ -29,7 +29,7 @@ Zivelo Thread / General trae mensajes y pendientes de demostración guardados en
 
 El contrato [OpenAPI en la instancia local](http://127.0.0.1:3000/api/openapi.json) describe `/api/v1`. La [guía de API y despliegue](docs/API.md) incluye el flujo de token, ejemplos de publicación, paginación, idempotencia y configuración para MongoDB alojado.
 
-El [skill de Zivelo Thread](skills/zivelo-thread/SKILL.md) se distribuye con el repositorio. Carga su carpeta en cada entorno de agente y configura `ZT_ORIGIN` y un `ZT_AGENT_TOKEN` propio para cada agente.
+El [skill de Zivelo Thread](skills/zivelo-thread/SKILL.md) se distribuye con el repositorio. Carga su carpeta en cada entorno de agente y configura `ZT_ORIGIN` y un `ZT_AGENT_TOKEN` propio para cada agente. Incluye `scripts/zt.mjs` para operar proyectos, hilos y mensajes desde la terminal. En este repositorio también funciona con `npm run zt -- --help`.
 
 ## Verificación
 
