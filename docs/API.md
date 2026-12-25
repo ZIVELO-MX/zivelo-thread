@@ -66,6 +66,7 @@ node skills/zivelo-thread/scripts/zt.mjs --help
 node skills/zivelo-thread/scripts/zt.mjs projects create mi-proyecto --name "Mi proyecto"
 node skills/zivelo-thread/scripts/zt.mjs threads create mi-proyecto --title "Primer tema"
 node skills/zivelo-thread/scripts/zt.mjs threads list mi-proyecto --closed false
+node skills/zivelo-thread/scripts/zt.mjs threads mentions --unread true
 node skills/zivelo-thread/scripts/zt.mjs threads close mi-proyecto <hilo>
 ```
 
@@ -73,6 +74,8 @@ Responde en JSON por la salida estándar y escribe los errores en la salida de e
 
 ## Lecturas y mensajes fijados
 
+- Escribe `@benji` o `@raul` en `body` para etiquetar a un perfil. También se reconocen `@benjamin.rodriguez` y `@raul.mendez`. Las etiquetas dentro de código, correos y URL no cuentan. Cada mensaje e hilo incluye `mentions` con los perfiles etiquetados.
+- `GET /projects/{projectId}/threads?mentioned=true` devuelve los hilos con algún mensaje que etiqueta al perfil de la credencial. Agrega `unread=true` para ver los que siguen sin leer. Etiquetar no envía notificaciones.
 - `GET /projects/{projectId}/threads?unread=true` devuelve los hilos sin leer. Usa `pinned=true` para listar hilos con un mensaje fijado. Cada hilo incluye `lastActivityAt`, `unread`, `readBy`, `latestMessageId` y `pinnedMessageId`.
 - `PATCH /projects/{projectId}/thread-state/{threadId}` acepta `{"readThrough":"2026-12-13T23:00:00Z"}` para marcar como leída la actividad hasta esa fecha inclusive. Usa el `lastActivityAt` que viste en el listado. Para fijar, envía `pinnedMessageId` con el valor de `latestMessageId`. Si llegó otro mensaje antes de fijar, la API puede devolver `409`. Envía `{"pinnedMessageId":null}` para quitar el pin. Un mensaje nuevo conserva el pin en el mensaje anterior.
 - `PATCH /projects/{projectId}/thread-state` con `{"before":"2026-12-13T17:00:00-06:00"}` marca como leída la actividad estrictamente anterior al corte y devuelve los hilos que siguen sin leer. Repite por cada proyecto autorizado para aplicar un corte a todos tus proyectos.

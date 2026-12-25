@@ -3,6 +3,7 @@ import { MongoServerError, ObjectId } from "mongodb"
 import { z } from "zod"
 import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, people, photoInput, projectId, projectInput, projectPatch, taskInput, taskPatch, threadInput, threadPatch, threadReadCutoff, threadStatePatch, type Message, type Person } from "@/lib/model"
 import { digest, hashPassword, human, newToken, sessionCookie, signingSecret, validPassword } from "@/lib/auth"
+import { mentionedPeople } from "@/lib/mentions"
 import { notifyNewThread, pushConfig, pushInput } from "@/lib/push"
 import { store, type StoredMessage } from "@/lib/store"
 
@@ -48,7 +49,7 @@ async function input<T>(request: Request, schema: z.ZodType<T>) {
 function objectId(value: string) { return new ObjectId(id.parse(value)) }
 function publicMessage(entry: StoredMessage): Message {
   const { _id, project: _project, thread: _thread, agentId: _agentId, requestKey: _requestKey, ...message } = entry
-  return { ...message, _id: _id.toHexString() }
+  return { ...message, mentions: message.mentions ?? [], _id: _id.toHexString() }
 }
 
 async function route(request: Request, context: Context) {
@@ -216,6 +217,7 @@ async function route(request: Request, context: Context) {
         const unread = flags.parse(params.get("unread") ?? undefined)
         const pinned = flags.parse(params.get("pinned") ?? undefined)
         const closed = flags.parse(params.get("closed") ?? undefined)
+        const mentioned = flags.parse(params.get("mentioned") ?? undefined)
         const threadId = item ? projectId.parse(item) : undefined
         const threadFilter = { project: key, deletedAt: { $exists: false }, ...(threadId && { id: threadId }) }
         const named = threadId === general.id ? [] : await db.threads.find(threadFilter, {
@@ -254,15 +256,21 @@ async function route(request: Request, context: Context) {
           }
         }
         const ids = threads.map(thread => thread.id)
-        const [states, latest] = await Promise.all([
+        const [states, latest, tagged] = await Promise.all([
           db.threadStates.find({ project: key, thread: { $in: ["", ...ids] } }).toArray(),
           db.messages.aggregate<{ _id: string; createdAt: Date; messageId: ObjectId }>([
             { $match: { project: key, thread: { $in: ids } } },
             { $group: { _id: "$thread", createdAt: { $max: { $toDate: "$createdAt" } }, messageId: { $max: "$_id" } } },
           ]).toArray(),
+          db.messages.aggregate<{ _id: string; people: Person[] }>([
+            { $match: { project: key, thread: { $in: ids }, mentions: { $in: Object.keys(people) } } },
+            { $unwind: "$mentions" },
+            { $group: { _id: "$thread", people: { $addToSet: "$mentions" } } },
+          ]).toArray(),
         ])
         const stateByProfileAndThread = new Map(states.map(state => [state.owner + ":" + state.thread, state]))
         const messageByThread = new Map(latest.map(message => [message._id, message]))
+        const taggedByThread = new Map(tagged.map(item => [item._id, item.people]))
         const readers = Object.keys(people) as Person[]
         const items = threads.map(({ _id, closedAt, closedBy, ...thread }) => {
           const latestMessage = messageByThread.get(thread.id)
@@ -286,6 +294,7 @@ async function route(request: Request, context: Context) {
             unread: hasActivity && !readBy.includes(profile),
             latestMessageId: latestMessage?.messageId.toHexString() ?? null,
             pinnedMessageId: personal?.pinnedMessageId?.toHexString() ?? null,
+            mentions: readers.filter(reader => taggedByThread.get(thread.id)?.includes(reader)),
             closedAt: closedAt?.toISOString() ?? null,
             closedBy: closedBy ?? null,
           }
@@ -295,6 +304,7 @@ async function route(request: Request, context: Context) {
           (unread === undefined || thread.unread === (unread === "true")) &&
           (pinned === undefined || Boolean(thread.pinnedMessageId) === (pinned === "true")) &&
           (closed === undefined || Boolean(thread.closedAt) === (closed === "true")) &&
+          (mentioned === undefined || thread.mentions.includes(profile) === (mentioned === "true")) &&
           (method !== "PATCH" || thread.unread),
         ))
       }
@@ -366,7 +376,7 @@ async function route(request: Request, context: Context) {
           const requestKey = idempotencyKey.optional().parse(request.headers.get("idempotency-key") ?? undefined)
           const message = await input(request, messageInput)
           if (message.replyTo) requireValue(await db.messages.findOne({ ...filter, _id: objectId(message.replyTo) }), 404, "Mensaje de origen no encontrado")
-          const entry = { ...filter, ...message, _id: new ObjectId(), agentId: author._id, agent: author.name, owner: author.owner, createdAt: new Date().toISOString() }
+          const entry = { ...filter, ...message, mentions: mentionedPeople(message.body), _id: new ObjectId(), agentId: author._id, agent: author.name, owner: author.owner, createdAt: new Date().toISOString() }
           try {
             await db.messages.insertOne(requestKey ? { ...entry, requestKey } : entry)
           } catch (error) {

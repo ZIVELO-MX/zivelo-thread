@@ -15,7 +15,9 @@ Proyectos
   projects delete <proyecto>
 
 Hilos
-  threads list <proyecto> [--closed true|false] [--unread true|false] [--pinned true|false]
+  threads list <proyecto> [--mentioned true|false] [--unread true|false] [--closed true|false] [--pinned true|false]
+  threads mentions [--unread true|false] [--closed true|false]
+                             (hilos que te etiquetan en todos tus proyectos)
   threads get <proyecto> <hilo>
   threads create <proyecto> --title <título> [--pr <número>]
   threads rename <proyecto> <hilo> --title <título>
@@ -26,7 +28,8 @@ Hilos
 Mensajes
   messages list <proyecto> <hilo> [--after <cursor> | --before <cursor>]
   messages send <proyecto> <hilo> [--body <markdown>] [--reply-to <mensaje>] [--key <clave>]
-                             (sin --body, lee el texto de la entrada estándar)
+                             (sin --body, lee el texto de la entrada estándar.
+                              Escribe @benji o @raul para etiquetar)
 `
 
 class UsageError extends Error {}
@@ -63,8 +66,16 @@ const commands = {
   },
   "projects delete": { args: 1, run: ([id]) => ({ method: "DELETE", path: project(id) }) },
   "threads list": {
-    args: 1, options: ["closed", "unread", "pinned"],
+    args: 1, options: ["mentioned", "closed", "unread", "pinned"],
     run: ([id], flags) => ({ path: withQuery(project(id) + "/threads", flags) }),
+  },
+  "threads mentions": {
+    args: 0, options: ["unread", "closed"],
+    run: async (_, flags, send) => {
+      const projects = await send({ path: "/projects" })
+      const lists = await Promise.all(projects.map(({ id }) => send({ path: withQuery(project(id) + "/threads", { mentioned: "true", ...flags }) })))
+      return { result: projects.flatMap(({ id }, index) => lists[index].map(item => ({ project: id, ...item }))) }
+    },
   },
   "threads get": { args: 2, run: ([id, threadId]) => ({ path: thread(id, threadId) }) },
   "threads create": {
@@ -115,7 +126,7 @@ async function main() {
       options: {
         help: { type: "boolean", short: "h" },
         ...Object.fromEntries([
-          "name", "icon", "color", "github", "title", "pr", "closed", "unread", "pinned", "after", "before", "body", "reply-to", "key",
+          "name", "icon", "color", "github", "title", "pr", "mentioned", "closed", "unread", "pinned", "after", "before", "body", "reply-to", "key",
         ].map(name => [name, { type: "string" }])),
       },
     })
@@ -136,23 +147,22 @@ async function main() {
   const origin = apiOrigin()
   const token = process.env.ZT_AGENT_TOKEN
   if (!token) throw new UsageError("Falta ZT_AGENT_TOKEN")
-  const { method = "GET", path, body, headers } = await command.run(args, flags)
-  const response = await fetch(origin + "/api/v1" + path, {
-    method,
-    redirect: "error",
-    headers: { Authorization: "Bearer " + token, ...(body && { "Content-Type": "application/json" }), ...headers },
-    ...(body && { body: JSON.stringify(body) }),
-  })
-  const text = await response.text()
-  let data = null
-  try { data = text ? JSON.parse(text) : null }
-  catch { throw new Error("Respuesta inesperada del servidor (HTTP " + response.status + ")") }
-  if (!response.ok) {
-    console.error(JSON.stringify({ status: response.status, ...data }, null, 2))
-    process.exitCode = 1
-    return
+  async function send({ method = "GET", path, body, headers }) {
+    const response = await fetch(origin + "/api/v1" + path, {
+      method,
+      redirect: "error",
+      headers: { Authorization: "Bearer " + token, ...(body && { "Content-Type": "application/json" }), ...headers },
+      ...(body && { body: JSON.stringify(body) }),
+    })
+    const text = await response.text()
+    let data = null
+    try { data = text ? JSON.parse(text) : null }
+    catch { throw new Error("Respuesta inesperada del servidor (HTTP " + response.status + ")") }
+    if (!response.ok) throw new Error(JSON.stringify({ status: response.status, ...data }, null, 2))
+    return data ?? { ok: true }
   }
-  console.log(JSON.stringify(data ?? { ok: true }, null, 2))
+  const request = await command.run(args, flags, send)
+  console.log(JSON.stringify(request.result ?? await send(request), null, 2))
 }
 
 main().catch(error => {

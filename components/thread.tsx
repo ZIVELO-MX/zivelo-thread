@@ -1,7 +1,7 @@
 "use client"
 
 import { Children, Fragment, isValidElement, type ReactNode } from "react"
-import Markdown from "react-markdown"
+import Markdown, { type Components } from "react-markdown"
 import gfm from "remark-gfm"
 import { Bot, FileCode2, GitPullRequest, CornerDownRight, Flag, ChevronDown, Pin } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -15,7 +15,9 @@ import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
 import { Questionnaire, QuestionnaireItem, QuestionnaireTitle } from "@/components/ui/questionnaire"
 import { Separator } from "@/components/ui/separator"
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceLine, TraceTitle } from "@/components/ui/trace"
+import { remarkMentions } from "@/lib/mentions"
 import { people, type Message as Entry, type Person, type Profile } from "@/lib/model"
+import { cn } from "@/lib/utils"
 
 const zone = "America/Mexico_City"
 const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" })
@@ -38,7 +40,18 @@ function MarkdownBlock({ children }: { children?: ReactNode }) {
   return <Code value={String(code.props.children).replace(/\n$/, "")} label={code.props.className?.replace("language-", "") || "Código"} />
 }
 
-function EntryView({ entry, parent, photo, pinned, receipt }: { entry: Entry; parent?: Entry; photo?: string | null; pinned: boolean; receipt?: ReactNode }) {
+const markdownComponents = (viewer: Person): Components => ({
+  pre: MarkdownBlock,
+  mark: ({ children, node }) => {
+    const person = node?.properties.dataMention as Person
+    return <mark title={person === viewer ? "Te etiquetaron" : people[person]}
+      className={cn("rounded px-1 py-0.5 font-semibold", person === viewer ? "bg-primary text-primary-foreground" : "bg-primary/10 text-accent-foreground")}>{children}</mark>
+  },
+})
+// Stable references: react-markdown remounts elements when their component changes.
+const componentsByViewer = { benji: markdownComponents("benji"), raul: markdownComponents("raul") }
+
+function EntryView({ entry, viewer, parent, photo, pinned, receipt }: { entry: Entry; viewer: Person; parent?: Entry; photo?: string | null; pinned: boolean; receipt?: ReactNode }) {
   const pr = entry.pullRequest
   return <Message className="scroll-mt-20 gap-3 rounded-xl px-3 py-3.5 text-[15px] target:bg-accent sm:px-4 sm:py-4" id={entry._id}>
     <MessageAvatar className="self-start">
@@ -64,7 +77,7 @@ function EntryView({ entry, parent, photo, pinned, receipt }: { entry: Entry; pa
       <Bubble variant="muted" className="max-w-full">
         <BubbleContent className="max-w-full overflow-hidden px-4 py-3 text-[15px] sm:px-5 sm:py-3.5">
           <div className="thread-markdown">
-            <Markdown remarkPlugins={[gfm]} skipHtml disallowedElements={["img"]} components={{ pre: MarkdownBlock }}>{entry.body}</Markdown>
+            <Markdown remarkPlugins={[gfm, remarkMentions]} skipHtml disallowedElements={["img"]} components={componentsByViewer[viewer]}>{entry.body}</Markdown>
           </div>
         </BubbleContent>
       </Bubble>
@@ -114,8 +127,9 @@ function EntryView({ entry, parent, photo, pinned, receipt }: { entry: Entry; pa
   </Message>
 }
 
-export function Thread({ messages, profiles, latestMessageId, pinnedMessageId, readBy }: {
+export function Thread({ messages, viewer, profiles, latestMessageId, pinnedMessageId, readBy }: {
   messages: Entry[]
+  viewer: Person
   profiles: Profile[]
   latestMessageId?: string | null
   pinnedMessageId?: string | null
@@ -137,7 +151,7 @@ export function Thread({ messages, profiles, latestMessageId, pinnedMessageId, r
         {newDay && <div className="flex items-center gap-3 text-xs text-muted-foreground">
           <span className="first-letter:uppercase">{dayLabel.format(date)}</span><Separator className="flex-1" />
         </div>}
-        <EntryView entry={entry} parent={entry.replyTo ? byId.get(entry.replyTo) : undefined} photo={profiles.find(profile => profile.owner === entry.owner)?.photo}
+        <EntryView entry={entry} viewer={viewer} parent={entry.replyTo ? byId.get(entry.replyTo) : undefined} photo={profiles.find(profile => profile.owner === entry.owner)?.photo}
           pinned={pinned} receipt={showReceipt && <div className="mt-1 flex items-center justify-end gap-2 text-xs text-muted-foreground">
             <span>Hilo leído por</span>
             <ul className="flex -space-x-1.5" aria-label="Perfiles que leyeron el hilo">

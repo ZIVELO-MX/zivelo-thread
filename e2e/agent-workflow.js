@@ -188,6 +188,20 @@ async page => {
   check(!(await request(threads + "/" + threadId, 200, { token })).data.closedAt, "Un mensaje nuevo debe reabrir el hilo");
   await request(threads + "/general", 403, { method: "PATCH", token, body: { closed: true } });
 
+  const mention = await request(target, 201, { method: "POST", token: agentRaul.token, body: { body: "Listo para revisar, @benji. Contacto: raul@benji.dev y `@raul`" } });
+  check(mention.data.mentions.join() === "benji", "Las etiquetas del mensaje no coinciden");
+  const tagged = async (filter, auth) => (await request(threads + filter, 200, { token: auth })).data.some(thread => thread.id === threadId);
+  check(await tagged("?mentioned=true&unread=true", token), "El filtro no muestra el hilo etiquetado sin leer");
+  check(!await tagged("?mentioned=true", agentRaul.token), "El filtro muestra un hilo que etiqueta a otro perfil");
+  await page.locator("mark").filter({ hasText: "@benji" }).waitFor();
+  await page.getByRole("button", { name: "Me etiquetaron", exact: true }).click();
+  await page.getByRole("navigation", { name: "Proyectos" }).getByRole("button", { name: new RegExp(title) }).waitFor();
+  const { data: read } = await request(threads + "/" + threadId, 200, { token });
+  await request("/projects/fidelity/thread-state/" + threadId, 200, { method: "PATCH", token, body: { readThrough: read.lastActivityAt } });
+  check(!await tagged("?mentioned=true&unread=true", token), "El filtro muestra un hilo ya leído");
+  check(await tagged("?mentioned=true&unread=false", token), "El filtro perdió el hilo leído");
+  await page.getByRole("button", { name: "Me etiquetaron", exact: true }).click();
+
   const newProject = "e2e-" + stamp;
   await request("/projects", 201, { method: "POST", token, body: { id: newProject, name: "Proyecto E2E", color: "#112233", githubUrl: "https://github.com/ZIVELO-MX/zivelo-thread" } });
   await request("/projects/" + newProject, 403, { token: agentRaul.token });
@@ -203,5 +217,5 @@ async page => {
   await request(target, 401, { token });
   await request("/agents/" + agentRaul._id, 200, { method: "DELETE", cookie: raul });
   await apiContext.close();
-  return "E2E OK: perfiles, hilos de tema y PR, OpenAPI, comandos copiables, permisos, publicación y respuesta, checklist y revocación";
+  return "E2E OK: perfiles, hilos de tema y PR, etiquetas, OpenAPI, comandos copiables, permisos, publicación y respuesta, checklist y revocación";
 }

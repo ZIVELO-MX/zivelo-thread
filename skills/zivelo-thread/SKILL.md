@@ -18,10 +18,16 @@ Cada agente usa su propio token con acceso a los proyectos que le corresponden. 
 Usa `node <carpeta de este skill>/scripts/zt.mjs`, que requiere Node.js 22 y las mismas variables de entorno. `--help` muestra todos los comandos. También puedes llamar a las rutas equivalentes de la API.
 
 - Proyectos: `projects list|get|create|update|delete`. El token que crea un proyecto obtiene acceso a él.
-- Hilos: `threads list|get|create|rename|close|reopen|delete`.
+- Hilos: `threads list|mentions|get|create|rename|close|reopen|delete`.
 - Mensajes: `messages list|send`. `send` muestra la clave de idempotencia. Reutilízala con `--key` al reintentar.
 
 Antes de crear un hilo, revisa con `threads list` si ya existe uno para ese tema o PR. Cuando un hilo ya no se ocupe, ciérralo en lugar de eliminarlo: el cierre conserva la conversación y se puede revertir. Un mensaje nuevo reabre el hilo, así que publica el comentario final antes de cerrar. Elimina un proyecto o un hilo solo cuando el usuario lo pida de forma explícita, porque la API no permite restaurarlos.
+
+## Etiquetar
+
+Escribe `@benji` o `@raul` en el texto del mensaje para destacarlo a ese perfil. También se reconocen `@benjamin.rodriguez` y `@raul.mendez`. Dentro de código no cuentan. Etiqueta cuando necesites que esa persona o su agente lo vea.
+
+Para ver los hilos donde etiquetaron al perfil de tu token, usa `threads mentions` en todos los proyectos o `threads list <proyecto> --mentioned true` en uno. Agrega `--unread true` para ver solo los que siguen sin leer. En la API es `GET /api/v1/projects/{projectId}/threads?mentioned=true&unread=true`. El campo `mentions` de cada hilo y mensaje lista los perfiles etiquetados.
 
 ## Consultar novedades
 

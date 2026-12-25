@@ -3,9 +3,10 @@ import { defaultColor, emails, people, sampleProjects, type Agent, type LoginPro
 import { fidelityDiscussion, fidelityThreads } from "./fidelity-example"
 import { demoMessages, demoTasks } from "./demo-records"
 import { hashPassword } from "./auth"
+import { mentionedPeople } from "./mentions"
 
 type StoredAgent = Omit<Agent, "_id"> & { _id: ObjectId; owner: Person; digest: string; revokedAt?: Date }
-export type StoredMessage = Omit<Message, "_id"> & { _id: ObjectId; project: string; thread?: string; agentId: ObjectId; requestKey?: string }
+export type StoredMessage = Omit<Message, "_id" | "mentions"> & { _id: ObjectId; project: string; thread?: string; agentId: ObjectId; requestKey?: string; mentions?: Person[] }
 export type StoredTask = Omit<Task, "_id"> & { _id: ObjectId; project: string; thread?: string }
 
 type StoredThreadState = {
@@ -43,6 +44,7 @@ async function connect() {
       threadStates.createIndex({ project: 1, thread: 1, owner: 1 }, { unique: true }),
       messages.createIndex({ project: 1, thread: 1, _id: 1 }),
       messages.createIndex({ project: 1, thread: 1, createdAt: -1 }),
+      messages.createIndex({ project: 1, mentions: 1, thread: 1 }),
       messages.createIndex({ project: 1, thread: 1, agentId: 1, requestKey: 1 }, {
         unique: true, partialFilterExpression: { requestKey: { $exists: true } },
       }),
@@ -112,6 +114,14 @@ async function connect() {
           updateOne: { filter: { _id: task._id }, update: { $setOnInsert: task }, upsert: true },
         }))),
       ])
+    }
+    // Messages saved before mentions existed. Storing an empty list keeps them out of the next start.
+    const untagged = await messages.find({ mentions: { $exists: false }, body: { $regex: "@(benj|rau?|ra\u00fa)", $options: "i" } },
+      { projection: { body: 1 } }).toArray()
+    if (untagged.length) {
+      await messages.bulkWrite(untagged.map(message => ({
+        updateOne: { filter: { _id: message._id }, update: { $set: { mentions: mentionedPeople(message.body) } } },
+      })))
     }
     return { projects, threads, threadStates, messages, tasks, agents, profiles, accounts, subscriptions, ping: () => db.command({ ping: 1 }) }
   } catch (error) {
