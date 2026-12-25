@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ArrowDown, ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -121,6 +121,12 @@ function ProjectWorkspace({ project, thread, profiles }: {
   }
   return <div className="grid min-h-full items-start lg:grid-cols-[minmax(0,1fr)_18rem]">
     <section aria-label="Hilo del proyecto" className="min-w-0 px-4 py-5 sm:px-7">
+      {thread.closedAt && <p role="status" className="mx-auto mb-4 flex max-w-4xl items-start gap-2 rounded-lg border bg-muted p-3 text-sm text-muted-foreground">
+        <Archive className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>{thread.closedBy ? people[thread.closedBy] + " cerró este hilo el " : "Hilo cerrado el "}
+          <time dateTime={thread.closedAt}>{new Date(thread.closedAt).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" })}</time>.
+          {" "}Se reabre si llega un mensaje nuevo.</span>
+      </p>}
       {messages.length > 0 && <div className="mx-auto mb-4 flex max-w-4xl justify-center">
         <Button type="button" variant="outline" size="sm" disabled={loadingOlder} onClick={() => {
           if (firstUnread && older && firstUnread === messages[0]) void loadOlder(true)
@@ -232,6 +238,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [activeThread, setActiveThread] = useState<string>()
   const [threads, setThreads] = useState<(ProjectThread & Partial<ThreadWithState>)[]>([])
   const [folderOpen, setFolderOpen] = useState(true)
+  const [closedOpen, setClosedOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [panel, setPanel] = useState<"thread" | "profile" | "project" | "new-thread">("thread")
@@ -244,6 +251,8 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [showApi, setShowApi] = useState(false)
   const project = projects.find(item => item.id === active) ?? projects[0]
   const thread = threads.find(item => item.id === activeThread)
+  const openThreads = threads.filter(item => !item.closedAt)
+  const closedThreads = threads.filter(item => item.closedAt)
   const projectKey = project?.id
   const photo = profiles.find(profile => profile.owner === owner)?.photo || null
 
@@ -289,12 +298,14 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     return () => { alive = false; clearTimeout(timer) }
   }, [projectKey, threadRevision])
 
-  async function updateThreadState(patch: { readThrough?: string; pinnedMessageId?: string | null }) {
+  const updateThreadState = (patch: { readThrough?: string; pinnedMessageId?: string | null }) => saveThread("thread-state", patch)
+
+  async function saveThread(resource: "thread-state" | "threads", patch: object) {
     if (!project || !thread) return
     setSavingThread(true)
     setError("")
     try {
-      await api("projects/" + project.id + "/thread-state/" + thread.id, "PATCH", patch)
+      await api("projects/" + project.id + "/" + resource + "/" + thread.id, "PATCH", patch)
       setThreadRevision(value => value + 1)
     } catch (error) {
       setError(errorText(error))
@@ -309,12 +320,29 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
       setThreads([general])
       setActive(item.id)
       setFolderOpen(true)
+      setClosedOpen(false)
     } else if (collapsed || panel !== "thread") {
       setFolderOpen(true)
     }
     setActiveThread(undefined)
     setCollapsed(false)
     setPanel("thread")
+  }
+
+  function threadItem(channel: (typeof threads)[number]) {
+    const label = channel.pr ? "PR #" + channel.pr + " · " + channel.title : channel.title
+    return <li key={channel.id}>
+      <SidebarTooltip label={label}>
+        <button type="button" aria-current={panel === "thread" && activeThread === channel.id ? "page" : undefined}
+          className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors aria-[current=page]:bg-[#f1f0f0] aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+          onClick={() => { setActiveThread(channel.id); setPanel("thread"); setMobile(false); setError("") }}>
+          {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
+          <span className={cn("truncate", channel.unread && "font-semibold text-foreground")}>{label}</span>
+          {channel.unread && <span className="size-1.5 shrink-0 rounded-full bg-primary"><span className="sr-only">Sin leer</span></span>}
+          {channel.lastActivityAt && !channel.unread && <Check className="size-3 shrink-0" aria-label="Leído" />}
+        </button>
+      </SidebarTooltip>
+    </li>
   }
 
   const sidebar = <aside id="project-navigation" className={cn(
@@ -372,21 +400,21 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
             </SidebarTooltip>
             {current && !compact && <CollapsibleContent className="expand-panel">
               <ul className="my-1.5 ml-5 space-y-1 border-l pl-2">
-                {threads.map(channel => {
-                  const label = channel.pr ? "PR #" + channel.pr + " · " + channel.title : channel.title
-                  return <li key={channel.id}>
-                    <SidebarTooltip label={label}>
-                      <button type="button" aria-current={panel === "thread" && activeThread === channel.id ? "page" : undefined}
-                        className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors aria-[current=page]:bg-[#f1f0f0] aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
-                        onClick={() => { setActiveThread(channel.id); setPanel("thread"); setMobile(false); setError("") }}>
-                        {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
-                        <span className={cn("truncate", channel.unread && "font-semibold text-foreground")}>{label}</span>
-                        {channel.unread && <span className="size-1.5 shrink-0 rounded-full bg-primary"><span className="sr-only">Sin leer</span></span>}
-                        {channel.lastActivityAt && !channel.unread && <Check className="size-3 shrink-0" aria-label="Leído" />}
+                {openThreads.map(threadItem)}
+                {closedThreads.length > 0 && <li>
+                  <Collapsible open={closedOpen} onOpenChange={setClosedOpen}>
+                    <CollapsibleTrigger asChild>
+                      <button type="button" className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors">
+                        <Archive className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="flex-1">Cerrados ({closedThreads.length})</span>
+                        <ChevronDown aria-hidden="true" className={cn("size-3 shrink-0 motion-safe:transition-transform", !closedOpen && "-rotate-90")} />
                       </button>
-                    </SidebarTooltip>
-                  </li>
-                })}
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="expand-panel">
+                      <ul aria-label="Hilos cerrados" className="mt-1 space-y-1">{closedThreads.map(threadItem)}</ul>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </li>}
               </ul>
             </CollapsibleContent>}
           </Collapsible>
@@ -443,6 +471,11 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
                     setOptionsOpen(false)
                     void updateThreadState({ pinnedMessageId: null })
                   }}><Pin />Desfijar mensaje</Button>}
+                {thread.id !== general.id && <Button type="button" variant="ghost" className="w-full justify-start"
+                  disabled={savingThread} onClick={() => {
+                    setOptionsOpen(false)
+                    void saveThread("threads", { closed: !thread.closedAt })
+                  }}>{thread.closedAt ? <><ArchiveRestore />Reabrir hilo</> : <><Archive />Cerrar hilo</>}</Button>}
                 <ShareThread key={project.id + "/" + thread.id} project={project} thread={thread} />
                 <Button type="button" variant="ghost" className="w-full justify-start" onClick={() => setShowApi(true)}><Code2 />Usar API en este hilo</Button>
                 {project.githubUrl && thread.pr && <Button asChild variant="ghost" className="w-full justify-start">

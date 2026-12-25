@@ -6,7 +6,8 @@
     "dev": "next dev --webpack --hostname 127.0.0.1",
     "build": "next build --webpack",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "zt": "node skills/zivelo-thread/scripts/zt.mjs"
   },
   "dependencies": {
     "@radix-ui/react-avatar": "1.1.11",

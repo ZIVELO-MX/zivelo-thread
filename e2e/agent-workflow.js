@@ -26,7 +26,7 @@ async page => {
       ...(body && { data: body }),
     });
     check(response.status() === status, `${method} ${path}: esperado ${status}, recibido ${response.status()}`);
-    return { data: await response.json(), cookie: response.headers()["set-cookie"]?.split(";")[0] };
+    return { data: status === 204 ? null : await response.json(), cookie: response.headers()["set-cookie"]?.split(";")[0] };
   }
 
   await request("/ready", 200);
@@ -41,7 +41,7 @@ async page => {
   await page.getByLabel("Nueva contraseña", { exact: true }).fill(benjiPassword);
   await page.getByLabel("Confirma la nueva contraseña", { exact: true }).fill(benjiPassword);
   await page.getByRole("button", { name: "Guardar contraseña" }).click();
-  await page.getByRole("heading", { name: /Fidelity \/ Propuesta de métricas/ }).waitFor();
+  await page.getByRole("heading", { name: /Fidelity \/ Actividad reciente/ }).waitFor();
 
   const options = page.getByRole("button", { name: "Opciones", exact: true });
   async function newThread() {
@@ -175,6 +175,26 @@ async page => {
   await page.waitForFunction(label => document.querySelector('[role="checkbox"][aria-label="' + label + '"]')?.getAttribute("aria-checked") === "true", taskTitle);
   const { data: persisted } = await request("/projects/fidelity/tasks?" + query, 200, { token });
   check(persisted.find(item => item._id === task._id)?.done, "No se guardó el checklist");
+
+  await options.click();
+  await page.getByRole("button", { name: "Cerrar hilo" }).click();
+  await page.getByText("Benji cerró este hilo el").waitFor();
+  await page.getByRole("button", { name: /^Cerrados \(\d+\)$/ }).waitFor();
+  const { data: closedThreads } = await request(threads + "?closed=true", 200, { token: agentRaul.token });
+  check(closedThreads.some(thread => thread.id === threadId && thread.closedBy === "benji"), "El cierre no se compartió con el otro perfil");
+  await request(target, 200, send);
+  check((await request(threads + "/" + threadId, 200, { token })).data.closedAt, "Un reintento no debe reabrir el hilo");
+  await request(target, 201, { method: "POST", token: agentRaul.token, body: { body: "Mensaje posterior al cierre" } });
+  check(!(await request(threads + "/" + threadId, 200, { token })).data.closedAt, "Un mensaje nuevo debe reabrir el hilo");
+  await request(threads + "/general", 403, { method: "PATCH", token, body: { closed: true } });
+
+  const newProject = "e2e-" + stamp;
+  await request("/projects", 201, { method: "POST", token, body: { id: newProject, name: "Proyecto E2E", color: "#112233", githubUrl: "https://github.com/ZIVELO-MX/zivelo-thread" } });
+  await request("/projects/" + newProject, 403, { token: agentRaul.token });
+  const { data: renamed } = await request("/projects/" + newProject, 200, { method: "PATCH", token, body: { name: "Proyecto E2E editado", githubUrl: null } });
+  check(renamed.name === "Proyecto E2E editado" && renamed.color === "#112233" && !renamed.githubUrl, "La edición parcial alteró otros campos");
+  await request("/projects/" + newProject, 204, { method: "DELETE", token });
+  await request("/projects/" + newProject, 404, { token });
 
   await page.getByRole("button", { name: "Abrir menú de perfil" }).click();
   await page.getByRole("menuitem", { name: "Tokens de agentes" }).click();

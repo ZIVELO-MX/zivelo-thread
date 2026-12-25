@@ -31,17 +31,31 @@ export const passwordChangeInput = z.object({
   newPassword: z.string().min(12).max(512),
 })
 export const idempotencyKey = z.string().regex(/^[\w.-]{1,120}$/)
+const color = z.string().regex(/^#[a-f0-9]{6}$/i)
 export const projectInput = z.object({
   id: projectId, name: short,
   icon: projectId.default("thread"),
-  color: z.string().regex(/^#[a-f0-9]{6}$/i).default(defaultColor),
+  color: color.default(defaultColor),
   githubUrl: githubRepo.optional(),
 })
+// Declared apart from projectInput so its defaults never overwrite fields missing from a patch.
+export const projectPatch = z.strictObject({
+  name: short.optional(),
+  icon: projectId.optional(),
+  color: color.optional(),
+  githubUrl: githubRepo.nullable().optional(),
+}).refine(patch => Object.keys(patch).length > 0, "Faltan cambios")
 export const threadInput = z.object({
   title: short,
   pr: z.number().int().positive().max(2147483647).optional(),
 })
+export const threadPatch = z.strictObject({
+  title: short.optional(),
+  closed: z.boolean().optional(),
+}).refine(patch => Object.keys(patch).length > 0, "Faltan cambios")
 export const threadTimestamp = z.iso.datetime({ offset: true })
+const threadClosure = { closedAt: threadTimestamp.nullable(), closedBy: person.nullable() }
+export const threadOutput = threadInput.extend({ id: projectId, ...threadClosure })
 export const threadStatePatch = z.strictObject({
   readThrough: threadTimestamp.optional(),
   pinnedMessageId: id.nullable().optional(),
@@ -52,6 +66,7 @@ export const threadStateOutput = threadInput.extend({
   latestMessageId: id.nullable(), pinnedMessageId: id.nullable(),
   readBy: z.array(person),
   readBefore: threadTimestamp.nullable(),
+  ...threadClosure,
 })
 export type ThreadWithState = z.infer<typeof threadStateOutput>
 

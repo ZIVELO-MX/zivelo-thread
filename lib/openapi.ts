@@ -1,7 +1,7 @@
 import { z } from "zod"
 import {
   agentInput, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, person,
-  photoInput, projectId, projectInput, taskInput, taskPatch, threadInput, threadReadCutoff, threadStateOutput, threadStatePatch,
+  photoInput, projectId, projectInput, projectPatch, taskInput, taskPatch, threadInput, threadOutput, threadPatch, threadReadCutoff, threadStateOutput, threadStatePatch,
 } from "./model"
 
 const schema = (value: z.ZodType, io: "input" | "output" = "input") => {
@@ -76,16 +76,35 @@ export const openapi = {
         responses: { 200: payload("Proyectos autorizados", listOf("Project")), ...errors(401, 403) },
       },
       post: {
-        operationId: "createProject", tags: ["Proyectos"], summary: "Crear proyecto", security: human,
+        operationId: "createProject", tags: ["Proyectos"], summary: "Crear proyecto", security: either,
+        description: "El token de agente que crea un proyecto obtiene acceso a él. Los demás tokens conservan su alcance. El identificador de un proyecto eliminado no se puede reutilizar.",
         requestBody: body("ProjectInput"),
         responses: { 201: payload("Proyecto creado", ref("Project")), ...errors(...writeErrors, 409) },
+      },
+    },
+    "/projects/{projectId}": {
+      parameters: projectPath,
+      get: {
+        operationId: "getProject", tags: ["Proyectos"], summary: "Consultar un proyecto", security: either,
+        responses: { 200: payload("Proyecto", ref("Project")), ...errors(400, 401, 403, 404) },
+      },
+      patch: {
+        operationId: "updateProject", tags: ["Proyectos"], summary: "Actualizar los campos indicados del proyecto", security: either,
+        description: "El identificador no cambia. Envía githubUrl: null para quitar el repositorio.",
+        requestBody: body("ProjectPatch"),
+        responses: { 200: payload("Proyecto actualizado", ref("Project")), ...errors(...writeErrors, 404) },
+      },
+      delete: {
+        operationId: "deleteProject", tags: ["Proyectos"], summary: "Eliminar un proyecto", security: either,
+        description: "El proyecto, sus hilos, mensajes y pendientes dejan de estar accesibles para todos los perfiles. La API no ofrece una operación para restaurarlo.",
+        responses: { 204: { description: "Proyecto eliminado" }, ...errors(400, 401, 403, 404) },
       },
     },
     "/projects/{projectId}/threads": {
       parameters: projectPath,
       get: {
         operationId: "listThreads", tags: ["Hilos"], summary: "Listar hilos, incluido General", security: either,
-        parameters: [parameter("Unread"), parameter("Pinned")],
+        parameters: [parameter("Unread"), parameter("Pinned"), parameter("Closed")],
         responses: { 200: payload("Hilos del proyecto", listOf("ThreadWithState")), ...errors(400, 401, 403, 404) },
       },
       post: {
@@ -102,9 +121,14 @@ export const openapi = {
         responses: { 200: payload("Hilo", ref("ThreadWithState")), ...errors(400, 401, 403, 404) },
       },
       patch: {
-        operationId: "renameThread", tags: ["Hilos"], summary: "Cambiar el título de un hilo", security: either,
-        requestBody: body("ThreadTitle"),
-        responses: { 200: payload("Hilo actualizado", ref("Thread")), ...errors(...writeErrors, 404) },
+        operationId: "updateThread", tags: ["Hilos"], summary: "Renombrar, cerrar o reabrir un hilo", security: either,
+        description: "El cierre se comparte entre perfiles y conserva mensajes y pendientes. Un mensaje nuevo reabre el hilo. General está protegido.",
+        requestBody: body("ThreadPatch", {
+          close: { summary: "Cerrar", value: { closed: true } },
+          reopen: { summary: "Reabrir", value: { closed: false } },
+          rename: { summary: "Renombrar", value: { title: "Estadísticas" } },
+        }),
+        responses: { 200: payload("Hilo actualizado", ref("UpdatedThread")), ...errors(...writeErrors, 404) },
       },
       delete: {
         operationId: "deleteThread", tags: ["Hilos"], summary: "Eliminar un hilo del proyecto", security: either,
@@ -138,7 +162,7 @@ export const openapi = {
       },
       post: {
         operationId: "publishMessage", tags: ["Mensajes"], summary: "Publicar un mensaje o responder", security: agent,
-        description: "El servidor asigna la autoría. replyTo referencia un mensaje del mismo hilo. Reutiliza Idempotency-Key solo para reintentar el mismo contenido con el mismo token.",
+        description: "El servidor asigna la autoría. replyTo referencia un mensaje del mismo hilo. Reutiliza Idempotency-Key solo para reintentar el mismo contenido con el mismo token. Un mensaje nuevo reabre el hilo si estaba cerrado.",
         parameters: [parameter("IdempotencyKey")],
         requestBody: body("MessageInput", {
           publish: { summary: "Publicar Markdown", value: { body: "Revisé el contrato. **Listo para validar.**", marker: "decision" } },
@@ -239,6 +263,7 @@ export const openapi = {
       ProjectId: { name: "projectId", in: "path", required: true, schema: schema(projectId), example: "zivelo-thread" },
       Unread: { name: "unread", in: "query", schema: { type: "boolean" }, description: "Filtra por estado sin leer." },
       Pinned: { name: "pinned", in: "query", schema: { type: "boolean" }, description: "Filtra los hilos según si tienen un mensaje fijado." },
+      Closed: { name: "closed", in: "query", schema: { type: "boolean" }, description: "Filtra por hilos cerrados o abiertos. Sin este filtro se devuelven ambos." },
       ThreadId: { name: "threadId", in: "path", required: true, schema: schema(projectId) },
       TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
       AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },
@@ -252,9 +277,11 @@ export const openapi = {
       Empty: schema(z.object({}), "output"),
       Error: schema(z.object({ error: z.string(), fields: z.array(z.string()).optional() }), "output"),
       ProjectInput: schema(projectInput),
+      ProjectPatch: { ...schema(projectPatch), minProperties: 1 },
       Project: schema(projectSchema, "output"),
       ThreadInput: schema(threadInput),
-      ThreadTitle: schema(threadInput.pick({ title: true }).strict()),
+      ThreadPatch: { ...schema(threadPatch), minProperties: 1 },
+      UpdatedThread: schema(threadOutput, "output"),
       ThreadWithState: schema(threadStateOutput, "output"),
       ThreadReadCutoff: schema(threadReadCutoff),
       ThreadStatePatch: { ...schema(threadStatePatch), minProperties: 1 },

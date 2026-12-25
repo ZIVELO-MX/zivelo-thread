@@ -27,8 +27,8 @@ async function connect() {
   try {
     const db = client.db(process.env.MONGODB_DB || "zivelo_thread")
     const seedExamples = process.env.SEED_EXAMPLES === "1"
-    const projects = db.collection<Project>("projects")
-    const threads = db.collection<ProjectThread & { project: string; deletedAt?: Date }>("threads")
+    const projects = db.collection<Project & { deletedAt?: Date }>("projects")
+    const threads = db.collection<ProjectThread & { project: string; deletedAt?: Date; closedAt?: Date; closedBy?: Person }>("threads")
     const threadStates = db.collection<StoredThreadState>("thread_states")
     const messages = db.collection<StoredMessage>("messages")
     const tasks = db.collection<StoredTask>("tasks")
