@@ -66,6 +66,7 @@ export const threadStateOutput = threadInput.extend({
   latestMessageId: id.nullable(), pinnedMessageId: id.nullable(),
   readBy: z.array(person),
   readBefore: threadTimestamp.nullable(),
+  mentions: z.array(person),
   ...threadClosure,
 })
 export type ThreadWithState = z.infer<typeof threadStateOutput>
@@ -104,7 +105,7 @@ export const photoInput = z.object({ photo: https.nullable() })
 
 export type Project = z.infer<typeof projectInput>
 export type ProjectThread = z.infer<typeof threadInput> & { id: string }
-export type Message = z.infer<typeof messageInput> & { _id: string; agent: string; owner: Person; createdAt: string }
+export type Message = z.infer<typeof messageInput> & { _id: string; agent: string; owner: Person; createdAt: string; mentions: Person[] }
 export type Task = z.infer<typeof taskInput> & { _id: string; done: boolean }
 export type Profile = { owner: Person; photo: string | null }
 export type Agent = { _id: string; name: string; projects: string[] }

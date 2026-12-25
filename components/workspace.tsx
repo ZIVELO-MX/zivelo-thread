@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, AtSign, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -25,7 +25,8 @@ import { cn } from "@/lib/utils"
 
 type MessagePage = { messages: Message[]; hasMore: boolean; nextCursor?: string; previousCursor?: string }
 
-function ProjectWorkspace({ project, thread, profiles }: {
+function ProjectWorkspace({ owner, project, thread, profiles }: {
+  owner: Person
   project: Project
   thread: ProjectThread & Partial<ThreadWithState>
   profiles: Profile[]
@@ -135,7 +136,7 @@ function ProjectWorkspace({ project, thread, profiles }: {
       </div>}
       {(connectionError || actionError) && <p role="alert" className="mb-5 rounded-lg border bg-accent p-3 text-sm text-destructive">{actionError || connectionError}</p>}
       {older && <div className="mb-5 text-center"><Button variant="outline" size="sm" onClick={() => void loadOlder()} disabled={loadingOlder}>Cargar mensajes anteriores</Button></div>}
-      {loaded ? <Thread messages={messages} profiles={profiles} latestMessageId={thread.latestMessageId}
+      {loaded ? <Thread messages={messages} viewer={owner} profiles={profiles} latestMessageId={thread.latestMessageId}
         pinnedMessageId={thread.pinnedMessageId} readBy={thread.readBy} /> : !connectionError && <p role="status" className="text-sm text-muted-foreground">Cargando hilo…</p>}
       <div ref={threadEnd} />
     </section>
@@ -239,6 +240,8 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [threads, setThreads] = useState<(ProjectThread & Partial<ThreadWithState>)[]>([])
   const [folderOpen, setFolderOpen] = useState(true)
   const [closedOpen, setClosedOpen] = useState(false)
+  const [onlyMentioned, setOnlyMentioned] = useState(false)
+  const [onlyUnread, setOnlyUnread] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [panel, setPanel] = useState<"thread" | "profile" | "project" | "new-thread">("thread")
@@ -251,8 +254,9 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
   const [showApi, setShowApi] = useState(false)
   const project = projects.find(item => item.id === active) ?? projects[0]
   const thread = threads.find(item => item.id === activeThread)
-  const openThreads = threads.filter(item => !item.closedAt)
-  const closedThreads = threads.filter(item => item.closedAt)
+  const visibleThreads = threads.filter(item => (!onlyMentioned || item.mentions?.includes(owner)) && (!onlyUnread || item.unread))
+  const openThreads = visibleThreads.filter(item => !item.closedAt)
+  const closedThreads = visibleThreads.filter(item => item.closedAt)
   const projectKey = project?.id
   const photo = profiles.find(profile => profile.owner === owner)?.photo || null
 
@@ -338,6 +342,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
           onClick={() => { setActiveThread(channel.id); setPanel("thread"); setMobile(false); setError("") }}>
           {channel.pr ? <GitPullRequest className="size-3.5 shrink-0" /> : <MessageSquare className="size-3.5 shrink-0" />}
           <span className={cn("truncate", channel.unread && "font-semibold text-foreground")}>{label}</span>
+          {channel.mentions?.includes(owner) && <AtSign className={cn("size-3 shrink-0", channel.unread && "text-primary")} aria-label="Te etiquetaron" />}
           {channel.unread && <span className="size-1.5 shrink-0 rounded-full bg-primary"><span className="sr-only">Sin leer</span></span>}
           {channel.lastActivityAt && !channel.unread && <Check className="size-3 shrink-0" aria-label="Leído" />}
         </button>
@@ -399,8 +404,16 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
               </CollapsibleTrigger>
             </SidebarTooltip>
             {current && !compact && <CollapsibleContent className="expand-panel">
+              <div role="group" aria-label="Filtrar hilos" className="mt-1.5 ml-5 flex flex-wrap gap-1 pl-2">
+                {[
+                  { label: "Me etiquetaron", active: onlyMentioned, toggle: setOnlyMentioned },
+                  { label: "Sin leer", active: onlyUnread, toggle: setOnlyUnread },
+                ].map(filter => <button key={filter.label} type="button" aria-pressed={filter.active} onClick={() => filter.toggle(!filter.active)}
+                  className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted motion-safe:transition-colors aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground">{filter.label}</button>)}
+              </div>
               <ul className="my-1.5 ml-5 space-y-1 border-l pl-2">
                 {openThreads.map(threadItem)}
+                {!visibleThreads.length && threads.length > 0 && <li className="px-2 py-1.5 text-xs text-muted-foreground">Ningún hilo coincide con el filtro.</li>}
                 {closedThreads.length > 0 && <li>
                   <Collapsible open={closedOpen} onOpenChange={setClosedOpen}>
                     <CollapsibleTrigger asChild>
@@ -499,7 +512,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     {error && <div className="flex items-center gap-3 px-5 py-3 text-sm text-destructive" role="alert">{error}
       {!projects.length && <Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>Reintentar</Button>}
     </div>}
-    {panel === "thread" && project && thread && <ProjectWorkspace key={project.id + "/" + thread.id} project={project} thread={thread} profiles={profiles} />}
+    {panel === "thread" && project && thread && <ProjectWorkspace key={project.id + "/" + thread.id} owner={owner} project={project} thread={thread} profiles={profiles} />}
     {panel === "thread" && project && !thread && <RecentActivity key={project.id} projectId={project.id} threads={threads} openThread={setActiveThread} />}
     {panel === "thread" && !project && !error && <p className="p-6 text-sm text-muted-foreground">Cargando hilos…</p>}
     {panel === "profile" && <div className="p-5 sm:p-8"><Settings owner={owner} photo={photo} projects={projects} initialProject={tokenProject} close={() => setPanel("thread")}

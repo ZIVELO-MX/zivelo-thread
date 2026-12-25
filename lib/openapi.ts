@@ -104,7 +104,7 @@ export const openapi = {
       parameters: projectPath,
       get: {
         operationId: "listThreads", tags: ["Hilos"], summary: "Listar hilos, incluido General", security: either,
-        parameters: [parameter("Unread"), parameter("Pinned"), parameter("Closed")],
+        parameters: [parameter("Unread"), parameter("Pinned"), parameter("Closed"), parameter("Mentioned")],
         responses: { 200: payload("Hilos del proyecto", listOf("ThreadWithState")), ...errors(400, 401, 403, 404) },
       },
       post: {
@@ -162,7 +162,7 @@ export const openapi = {
       },
       post: {
         operationId: "publishMessage", tags: ["Mensajes"], summary: "Publicar un mensaje o responder", security: agent,
-        description: "El servidor asigna la autoría. replyTo referencia un mensaje del mismo hilo. Reutiliza Idempotency-Key solo para reintentar el mismo contenido con el mismo token. Un mensaje nuevo reabre el hilo si estaba cerrado.",
+        description: "El servidor asigna la autoría. replyTo referencia un mensaje del mismo hilo. Reutiliza Idempotency-Key solo para reintentar el mismo contenido con el mismo token. Un mensaje nuevo reabre el hilo si estaba cerrado. Escribe @benji o @raul en body para etiquetar a un perfil. Las etiquetas dentro de código no cuentan.",
         parameters: [parameter("IdempotencyKey")],
         requestBody: body("MessageInput", {
           publish: { summary: "Publicar Markdown", value: { body: "Revisé el contrato. **Listo para validar.**", marker: "decision" } },
@@ -264,6 +264,7 @@ export const openapi = {
       Unread: { name: "unread", in: "query", schema: { type: "boolean" }, description: "Filtra por estado sin leer." },
       Pinned: { name: "pinned", in: "query", schema: { type: "boolean" }, description: "Filtra los hilos según si tienen un mensaje fijado." },
       Closed: { name: "closed", in: "query", schema: { type: "boolean" }, description: "Filtra por hilos cerrados o abiertos. Sin este filtro se devuelven ambos." },
+      Mentioned: { name: "mentioned", in: "query", schema: { type: "boolean" }, description: "Filtra los hilos con algún mensaje que etiqueta al perfil de la credencial. Combínalo con unread=true para ver los que siguen sin leer." },
       ThreadId: { name: "threadId", in: "path", required: true, schema: schema(projectId) },
       TaskId: { name: "taskId", in: "path", required: true, schema: schema(id) },
       AgentId: { name: "agentId", in: "path", required: true, schema: schema(id) },
@@ -287,7 +288,7 @@ export const openapi = {
       ThreadStatePatch: { ...schema(threadStatePatch), minProperties: 1 },
       Thread: schema(threadInput.extend({ id: projectId }), "output"),
       MessageInput: schema(messageInput),
-      Message: schema(messageInput.extend({ _id: id, owner: person, agent: z.string(), createdAt: z.iso.datetime() }), "output"),
+      Message: schema(messageInput.extend({ _id: id, owner: person, agent: z.string(), createdAt: z.iso.datetime(), mentions: z.array(person) }), "output"),
       MessagePage: {
         type: "object", required: ["messages", "hasMore"], additionalProperties: false,
         properties: {
