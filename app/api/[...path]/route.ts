@@ -1,8 +1,9 @@
 import { after } from "next/server"
 import { MongoServerError, ObjectId } from "mongodb"
 import { z } from "zod"
-import { agentInput, general, id, idempotencyKey, messageInput, passwordChangeInput, passwordLoginInput, people, photoInput, projectId, projectInput, projectPatch, taskInput, taskPatch, threadInput, threadPatch, threadReadCutoff, threadStatePatch, type Message, type Person } from "@/lib/model"
+import { agentInput, agentReport, general, id, idempotencyKey, messageInput, noteInput, passwordChangeInput, passwordLoginInput, people, photoInput, projectId, projectInput, projectPatch, taskInput, taskPatch, threadInput, threadPatch, threadReadCutoff, threadStatePatch, type Message, type Person } from "@/lib/model"
 import { digest, hashPassword, human, newToken, sessionCookie, signingSecret, validPassword } from "@/lib/auth"
+import { agentBoard, localAgentId, localMode, localOwner, loopbackHost, reportStatus, sendNote } from "@/lib/local"
 import { mentionedPeople } from "@/lib/mentions"
 import { notifyNewThread, pushConfig, pushInput } from "@/lib/push"
 import { store, type StoredMessage } from "@/lib/store"
@@ -57,23 +58,28 @@ async function route(request: Request, context: Context) {
   const [resource, key, section, item] = path
   const method = request.method
   if (resource === "ready" && path.length === 1 && method === "GET") {
-    signingSecret()
+    if (!localMode()) signingSecret()
     await (await store()).ping()
     return json({ status: "ready" })
   }
-  const browser = human(request)
+  const local = localMode()
+  const localHost = local ? loopbackHost(request) : null
+  if (local && !localHost) throw new HttpError(403, "El modo local solo acepta conexiones de este equipo")
+  const browser = local ? null : human(request)
   const authorization = request.headers.get("authorization")
   const credential = authorization?.match(/^Bearer (zt_[a-zA-Z0-9_-]{43})$/i)?.[1]
   if (authorization && !credential) throw new HttpError(401, "Token inválido")
   if (!authorization && method !== "GET") {
     const origin = request.headers.get("origin")
-    const expected = process.env.APP_ORIGIN || new URL(request.url).origin
+    const expected = localHost ? "http://" + localHost : process.env.APP_ORIGIN || new URL(request.url).origin
     if (origin && origin !== expected) throw new HttpError(403, "Origen inválido")
   }
 
-  if (!browser && !authorization && resource !== "session") throw new HttpError(401, "Inicia sesión o presenta un token")
+  if (!local && !browser && !authorization && resource !== "session") throw new HttpError(401, "Inicia sesión o presenta un token")
   const db = await store()
-  const account = browser ? await db.accounts.findOne(browser) : null
+  const account = browser ? await db.accounts.findOne(browser)
+    : local && !authorization ? await db.accounts.findOne({ owner: localOwner() }).then(found => found && { ...found, needsPassword: false })
+    : null
 
   if (resource === "session") {
     if (authorization) throw new HttpError(403, "La sesión humana no admite tokens de agente")
@@ -89,7 +95,7 @@ async function route(request: Request, context: Context) {
         return json({ owner: signedIn.owner, needsPassword: signedIn.needsPassword }, 200, { "Set-Cookie": sessionCookie(signedIn) })
       }
       if (method === "DELETE") return json({}, 200, { "Set-Cookie": sessionCookie(null) })
-      if (method === "GET") return json({ owner: account?.owner ?? null, needsPassword: account?.needsPassword ?? false })
+      if (method === "GET") return json({ owner: account?.owner ?? null, needsPassword: account?.needsPassword ?? false, ...(local && { local }) })
       if (method === "PATCH") {
         const signedIn = requireValue(account, 401, "Inicia sesión para actualizar tu contraseña")
         const { currentPassword, newPassword } = await input(request, passwordChangeInput)
@@ -113,10 +119,29 @@ async function route(request: Request, context: Context) {
     if (!account) throw new HttpError(401, "Inicia sesión")
     if (account.needsPassword) throw new HttpError(403, "Actualiza la contraseña inicial para continuar")
   }
+  // Local agents identify themselves by name instead of a token.
+  const localHeader = local && !credential ? request.headers.get("x-zt-agent") : null
+  const localName = localHeader === null ? null : projectId.parse(localHeader)
   const agent = credential
     ? requireValue(await db.agents.findOne({ digest: digest(credential), revokedAt: { $exists: false } }), 401, "Token inválido")
+    : localName ? { _id: localAgentId(localName), name: localName, projects: await db.projects.distinct("id"), owner: localOwner() }
     : null
   const owner = agent ? null : account?.owner ?? null
+
+  if (local && resource === "local" && path.length === 2) {
+    if (key === "agents" && method === "GET") return json(await agentBoard(db))
+    if (key === "agents" && method === "POST") {
+      const name = requireValue(localName, 403, "Falta el nombre del agente")
+      return json(await reportStatus(db, name, await input(request, agentReport)))
+    }
+    if (key === "notes" && method === "POST") {
+      const from = requireValue(localName, 403, "Falta el nombre del agente")
+      const { to, body } = await input(request, noteInput)
+      const recipients = await sendNote(db, from, to, body)
+      if (!recipients.length) throw new HttpError(404, "No hay agentes con ese nombre")
+      return json({ to: recipients }, 201)
+    }
+  }
 
   if (resource === "push" && path.length === 1) {
     const profile = requireValue(owner, 403, "Solo perfiles humanos")

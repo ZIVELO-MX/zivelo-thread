@@ -2,6 +2,8 @@ import type { NextConfig } from "next"
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // Only the local image needs the self-contained server.
+  ...(process.env.ZT_LOCAL_BUILD === "1" && { output: "standalone" as const }),
   async headers() {
     return [{
       source: "/:path*",

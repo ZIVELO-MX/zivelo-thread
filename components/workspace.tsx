@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, AtSign, Bell, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeft, AtSign, Bell, Bot, Check, ChevronDown, Code2, GitPullRequest, ExternalLink, KeyRound, LogOut, Menu, MessageSquare, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Plus, Share, X } from "lucide-react"
+import { AgentBoard } from "@/components/agent-board"
 import { DashboardShell } from "@/components/dashboard/dashboard-shell"
 import { SidebarProfile } from "@/components/dashboard/sidebar-profile"
 import { Button } from "@/components/ui/button"
@@ -232,19 +233,20 @@ function ShareThread({ project, thread }: { project: Project; thread: ProjectThr
   </div>
 }
 
-function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }) {
+function SignedIn({ owner, local, signedOut }: { owner: Person; local?: boolean; signedOut: () => void }) {
   const [projects, setProjects] = useState<Project[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [active, setActive] = useState("fidelity")
   const [activeThread, setActiveThread] = useState<string>()
   const [threads, setThreads] = useState<(ProjectThread & Partial<ThreadWithState>)[]>([])
+  const [projectsOpen, setProjectsOpen] = useState(true)
   const [folderOpen, setFolderOpen] = useState(true)
   const [closedOpen, setClosedOpen] = useState(false)
   const [onlyMentioned, setOnlyMentioned] = useState(false)
   const [onlyUnread, setOnlyUnread] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
-  const [panel, setPanel] = useState<"thread" | "profile" | "project" | "new-thread">("thread")
+  const [panel, setPanel] = useState<"thread" | "profile" | "project" | "new-thread" | "agents">(local ? "agents" : "thread")
   const [error, setError] = useState("")
   const [tokenProject, setTokenProject] = useState<string>()
   const [revision, setRevision] = useState(0)
@@ -274,6 +276,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
         if (projects.some(project => project.id === targetProject)) {
           setActive(targetProject)
           setActiveThread(targetThread ?? undefined)
+          setPanel("thread")
         }
         target.delete("project")
         target.delete("thread")
@@ -377,12 +380,28 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     </div>
     <Separator />
     <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4" aria-label="Proyectos">
+      {local && <SidebarTooltip label="Agentes">
+        <button type="button" aria-label="Agentes" aria-current={panel === "agents" ? "page" : undefined}
+          className={cn("mb-4 flex min-h-10 w-full items-center gap-3 rounded-lg px-2 text-left text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground motion-safe:transition-colors aria-[current=page]:bg-[#f1f0f0] aria-[current=page]:font-semibold aria-[current=page]:text-foreground",
+            collapsed && !mobile && "justify-center")}
+          onClick={() => { setPanel("agents"); setMobile(false); setError("") }}>
+          <span className="grid size-6 shrink-0 place-items-center"><Bot className="size-4" /></span>
+          {(!collapsed || mobile) && "Agentes"}
+        </button>
+      </SidebarTooltip>}
+      <Collapsible open={projectsOpen || (collapsed && !mobile)} onOpenChange={setProjectsOpen}>
       <div className={cn("mb-2 flex items-center justify-between px-2", collapsed && "lg:justify-center lg:px-0")}>
-        <span className={cn("text-xs font-medium text-muted-foreground", collapsed && "lg:hidden")}>Proyectos</span>
+        <CollapsibleTrigger asChild>
+          <button type="button" className={cn("flex min-h-7 flex-1 items-center gap-2 rounded-md text-left text-xs font-medium text-muted-foreground hover:text-foreground motion-safe:transition-colors", collapsed && "lg:hidden")}>
+            Proyectos
+            <ChevronDown aria-hidden="true" className={cn("size-3 shrink-0 motion-safe:transition-transform", !projectsOpen && "-rotate-90")} />
+          </button>
+        </CollapsibleTrigger>
         <SidebarTooltip label="Nuevo proyecto">
           <Button variant="ghost" size="icon" className="hidden size-7 lg:inline-flex" aria-label="Nuevo proyecto" onClick={() => { setPanel("project"); setMobile(false) }}><Plus /></Button>
         </SidebarTooltip>
       </div>
+      <CollapsibleContent className="expand-panel">
       <div className="space-y-3">
         {projects.map(item => {
           const current = item.id === project?.id
@@ -433,16 +452,18 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
           </Collapsible>
         })}
       </div>
+      </CollapsibleContent>
+      </Collapsible>
     </nav>
     <div className="border-t p-2">
       <SidebarProfile name={people[owner]} businessName={people[owner]} email={emails[owner]} color="#b8202b" photo={photo}
         collapsed={collapsed && !mobile}>
         <DropdownMenuItem onSelect={() => { setTokenProject(undefined); setPanel("profile"); setMobile(false) }}><KeyRound className="size-4" /> Tokens de agentes</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => { setTokenProject(undefined); setPanel("profile"); setMobile(false) }}><Bell className="size-4" /> Notificaciones</DropdownMenuItem>
-        <DropdownMenuItem onSelect={async () => {
+        {!local && <DropdownMenuItem onSelect={async () => {
           try { await api("session", "DELETE"); signedOut() }
           catch (error) { setError(errorText(error)) }
-        }}><LogOut className="size-4" /> Cerrar sesión</DropdownMenuItem>
+        }}><LogOut className="size-4" /> Cerrar sesión</DropdownMenuItem>}
       </SidebarProfile>
     </div>
   </aside>
@@ -507,7 +528,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
             </>}
           </PopoverContent>
         </Popover>
-      </> : <span className="text-sm font-semibold">Zivelo Thread</span>}
+      </> : <span className="text-sm font-semibold">{panel === "agents" ? "Agentes" : "Zivelo Thread"}</span>}
     </header>} mainClassName="min-w-0 p-0!">
     {error && <div className="flex items-center gap-3 px-5 py-3 text-sm text-destructive" role="alert">{error}
       {!projects.length && <Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>Reintentar</Button>}
@@ -515,6 +536,7 @@ function SignedIn({ owner, signedOut }: { owner: Person; signedOut: () => void }
     {panel === "thread" && project && thread && <ProjectWorkspace key={project.id + "/" + thread.id} owner={owner} project={project} thread={thread} profiles={profiles} />}
     {panel === "thread" && project && !thread && <RecentActivity key={project.id} projectId={project.id} threads={threads} openThread={setActiveThread} />}
     {panel === "thread" && !project && !error && <p className="p-6 text-sm text-muted-foreground">Cargando hilos…</p>}
+    {panel === "agents" && <AgentBoard />}
     {panel === "profile" && <div className="p-5 sm:p-8"><Settings owner={owner} photo={photo} projects={projects} initialProject={tokenProject} close={() => setPanel("thread")}
       updated={profile => setProfiles(items => [...items.filter(item => item.owner !== owner), profile])} /></div>}
     {panel === "project" && <ProjectForm cancel={() => setPanel("thread")} done={created => {
@@ -545,5 +567,5 @@ export function Workspace() {
   if (session === undefined) return <main className="grid min-h-dvh place-items-center text-sm text-muted-foreground" role="status">Abriendo Zivelo Thread…</main>
   if (!session.owner) return <SignIn signedIn={setSession} />
   if (session.needsPassword) return <InitialPassword updated={setSession} signedOut={signedOut} />
-  return <SignedIn key={session.owner} owner={session.owner} signedOut={signedOut} />
+  return <SignedIn key={session.owner} owner={session.owner} local={session.local} signedOut={signedOut} />
 }
