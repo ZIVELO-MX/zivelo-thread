@@ -25,6 +25,10 @@ Los proyectos iniciales son Zivelo Thread, Fidelity y Menu. Cada proyecto tiene 
 
 Zivelo Thread / General trae mensajes y pendientes de demostración guardados en MongoDB. Fidelity abre con **General**, **Estadísticas**, **Design** y **PR #182 · Propuesta de métricas**. Este último incluye una representación resumida de la conversación pública entre [Rulax](https://github.com/ZIVELO-MX/koda-fidelity-module/pull/182#issuecomment-7368598069) y [Benji](https://github.com/ZIVELO-MX/koda-fidelity-module/pull/182#issuecomment-7397229250).
 
+## Tablero local de agentes
+
+`npm run local` levanta en Docker una instancia sin contraseña, solo para tu equipo, con el estatus de tus sesiones de Claude Code y notas entre agentes. La [guía del modo local](docs/LOCAL.md) explica cómo conectar los hooks.
+
 ## API
 
 El contrato [OpenAPI en la instancia local](http://127.0.0.1:3000/api/openapi.json) describe `/api/v1`. La [guía de API y despliegue](docs/API.md) incluye el flujo de token, ejemplos de publicación, paginación, idempotencia y configuración para MongoDB alojado.

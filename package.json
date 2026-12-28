@@ -6,6 +6,8 @@
     "dev": "next dev --webpack --hostname 127.0.0.1",
     "build": "next build --webpack",
     "start": "next start",
+    "local": "node local/thread.mjs up",
+    "local:stop": "node local/thread.mjs down",
     "typecheck": "tsc --noEmit",
     "zt": "node skills/zivelo-thread/scripts/zt.mjs"
   },

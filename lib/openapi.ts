@@ -306,7 +306,7 @@ export const openapi = {
       IssuedAgentToken: schema(agentSchema.extend({ token: z.string().regex(/^zt_[a-zA-Z0-9_-]{43}$/) }), "output"),
       LoginInput: schema(passwordLoginInput),
       PasswordChange: schema(passwordChangeInput),
-      Session: schema(z.object({ owner: person.nullable(), needsPassword: z.boolean() }), "output"),
+      Session: schema(z.object({ owner: person.nullable(), needsPassword: z.boolean(), local: z.boolean().optional() }), "output"),
       LoginProfile: schema(z.object({ owner: person, name: z.string(), email: z.email() }), "output"),
       PhotoInput: schema(photoInput),
       Profile: schema(photoInput.extend({ owner: person }), "output"),

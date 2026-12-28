@@ -101,6 +101,26 @@ export const taskPatch = z.object({
   done: z.boolean().optional(),
 }).refine(patch => Object.keys(patch).length > 0, "Faltan cambios")
 export const agentInput = z.object({ name: short, projects: z.array(projectId).min(1).max(50) })
+// Status board of the local mode.
+export const agentStates = {
+  waiting: "En espera de tu respuesta", blocked: "Bloqueada", working: "Trabajando", paused: "Completada por ahora", done: "Cerrada",
+} as const
+export type AgentState = keyof typeof agentStates
+const line = z.string().trim().max(200)
+export const agentReport = z.strictObject({
+  state: z.enum(["waiting", "blocked", "working", "paused", "done"]).optional(),
+  title: line.optional(),
+  task: line.optional(),
+  prompt: line.optional(),
+  project: short.optional(),
+  session: z.string().regex(/^[\w-]{1,80}$/).optional(),
+  soft: z.boolean().default(false),
+  collect: z.boolean().default(true),
+})
+export type AgentReport = z.infer<typeof agentReport>
+export const noteInput = z.strictObject({ to: projectId, body: z.string().trim().min(1).max(1500) })
+export type AgentStatus = { name: string; state: AgentState; title?: string; project?: string; task?: string; prompt?: string; seenAt: string; silent: boolean }
+export type AgentNote = { _id: string; from: string; to: string; body: string; createdAt: string; read: boolean }
 export const photoInput = z.object({ photo: https.nullable() })
 
 export type Project = z.infer<typeof projectInput>
@@ -111,4 +131,4 @@ export type Profile = { owner: Person; photo: string | null }
 export type Agent = { _id: string; name: string; projects: string[] }
 
 export type LoginProfile = { owner: Person; name: string; email: string }
-export type Session = { owner: Person | null; needsPassword?: boolean }
+export type Session = { owner: Person | null; needsPassword?: boolean; local?: boolean }

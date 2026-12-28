@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto"
 import { MongoClient, MongoServerError, ObjectId } from "mongodb"
-import { defaultColor, emails, people, sampleProjects, type Agent, type LoginProfile, type Message, type Person, type Profile, type Project, type ProjectThread, type Task } from "./model"
+import { defaultColor, emails, people, sampleProjects, type Agent, type AgentState, type LoginProfile, type Message, type Person, type Profile, type Project, type ProjectThread, type Task } from "./model"
 import { fidelityDiscussion, fidelityThreads } from "./fidelity-example"
 import { demoMessages, demoTasks } from "./demo-records"
 import { hashPassword } from "./auth"
 import { mentionedPeople } from "./mentions"
+import { localMode } from "./local"
 
 type StoredAgent = Omit<Agent, "_id"> & { _id: ObjectId; owner: Person; digest: string; revokedAt?: Date }
 export type StoredMessage = Omit<Message, "_id" | "mentions"> & { _id: ObjectId; project: string; thread?: string; agentId: ObjectId; requestKey?: string; mentions?: Person[] }
@@ -19,6 +21,9 @@ type StoredThreadState = {
 }
 
 type StoredSubscription = { endpoint: string; keys: { p256dh: string; auth: string }; owner: Person; updatedAt: Date }
+
+type StoredStatus = { name: string; state: AgentState; held?: boolean; title?: string; project?: string; task?: string; prompt?: string; session?: string; seenAt: Date }
+type StoredNote = { _id: ObjectId; from: string; to: string; body: string; createdAt: Date; readAt?: Date }
 
 export type Account = LoginProfile & { passwordHash: string; needsPassword: boolean; sessionVersion: number }
 
@@ -37,6 +42,8 @@ async function connect() {
     const accounts = db.collection<Account>("accounts")
     const profiles = db.collection<Profile>("profiles")
     const subscriptions = db.collection<StoredSubscription>("push_subscriptions")
+    const statuses = db.collection<StoredStatus>("agent_statuses")
+    const notes = db.collection<StoredNote>("agent_notes")
     await Promise.all([
       subscriptions.createIndex({ endpoint: 1 }, { unique: true }),
       projects.createIndex({ id: 1 }, { unique: true }),
@@ -54,13 +61,24 @@ async function connect() {
       accounts.createIndex({ owner: 1 }, { unique: true }),
       accounts.createIndex({ email: 1 }, { unique: true }),
     ])
+    if (localMode()) {
+      const twoWeeks = 14 * 24 * 60 * 60
+      await Promise.all([
+        statuses.createIndex({ name: 1 }, { unique: true }),
+        statuses.createIndex({ session: 1 }),
+        statuses.createIndex({ seenAt: 1 }, { expireAfterSeconds: twoWeeks }),
+        notes.createIndex({ to: 1, _id: 1 }),
+        notes.createIndex({ createdAt: 1 }, { expireAfterSeconds: twoWeeks }),
+      ])
+    }
     const owners = Object.keys(people) as Person[]
     const existing = new Set(await accounts.distinct("owner"))
     const missing = owners.filter(owner => !existing.has(owner))
     if (missing.length) {
       const benji = process.env.BENJI_INITIAL_PASSWORD
       const raul = process.env.RAUL_INITIAL_PASSWORD
-      const shared = process.env.INITIAL_PASSWORD
+      // Nobody signs in with a password in local mode.
+      const shared = localMode() ? randomUUID() : process.env.INITIAL_PASSWORD
       const individual = benji !== undefined || raul !== undefined
       if (individual && (!benji || !raul || benji === raul)) {
         throw new Error("Configura una contraseña inicial distinta para cada cuenta")
@@ -123,7 +141,7 @@ async function connect() {
         updateOne: { filter: { _id: message._id }, update: { $set: { mentions: mentionedPeople(message.body) } } },
       })))
     }
-    return { projects, threads, threadStates, messages, tasks, agents, profiles, accounts, subscriptions, ping: () => db.command({ ping: 1 }) }
+    return { projects, threads, threadStates, messages, tasks, agents, profiles, accounts, subscriptions, statuses, notes, ping: () => db.command({ ping: 1 }) }
   } catch (error) {
     await client.close()
     throw error
